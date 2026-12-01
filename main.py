@@ -8,8 +8,12 @@ The console is sent in the url of the request.
 The response is a json object with the console and the list of matches.
 """
 
+import asyncio
+import functools
 import json
 import logging
+import os
+import posixpath
 import re
 import typing
 import urllib.parse
@@ -17,8 +21,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import requests
-from bs4 import BeautifulSoup
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi_cache import FastAPICache
 from fastapi_cache.backends.inmemory import InMemoryBackend
 from fastapi_cache.decorator import cache
@@ -30,6 +33,14 @@ setup_logging()
 logger = logging.getLogger(__name__)
 
 MIN_MATCH_SCORE = 90
+
+# thumbnails.libretro.com stopped serving images in November 2026, so the
+# listings and images come from the libretro-thumbnails GitHub repositories.
+# Each system is a repo named after the system with spaces as underscores.
+GITHUB_API_URL = "https://api.github.com"
+GITHUB_RAW_URL = "https://raw.githubusercontent.com"
+THUMBNAILS_ORG = "libretro-thumbnails"
+GIT_SYMLINK_MODE = "120000"
 
 
 rom_mapping = {
@@ -46,7 +57,7 @@ rom_mapping = {
     "DOS": "DOS",
     "DOOM": "DOOM",
     "EASYRPG": "",
-    "FDS": "Family Computer Disk System",
+    "FDS": "Nintendo - Family Computer Disk System",
     "GW": "",
     "GB": "Nintendo - Game Boy",
     "GBA": "Nintendo - Game Boy Advance",
@@ -61,7 +72,7 @@ rom_mapping = {
     "N64": "Nintendo - Nintendo 64",
     "NDS": "Nintendo - Nintendo DS",
     "FC": "Nintendo - Nintendo Entertainment System",
-    "ODYSSEY": "Magnavox - Odyssey 2",
+    "ODYSSEY": "Magnavox - Odyssey2",
     "OPENBOR": "",
     "P8": "",
     "PICO": "",
@@ -142,7 +153,11 @@ async def handle_rom_list(console: str, image_type: str, request: Request):
     """
     body = await request.body()
 
-    matches, games = await process_game_list(console, body, image_type)
+    try:
+        matches, games = await process_game_list(console, body, image_type)
+    except ThumbnailSourceError as e:
+        logger.error("thumbnail source unavailable", extra={"error": str(e)})
+        raise HTTPException(status_code=502, detail=str(e)) from e
 
     if request.headers.get("content-type") == "text/plain":
         output = [f"{game}\t{matches[game]}" for game in matches]
@@ -178,28 +193,120 @@ def scrub_game_name(game_name: str) -> str:
     return game_name.strip()
 
 
-# cache for 1 day
+class ThumbnailSourceError(Exception):
+    """
+    The thumbnail listing could not be fetched.
+    """
+
+
+def thumbnail_repo(mapped_console: str) -> str:
+    """
+    Get the libretro-thumbnails repository name for a console.
+    """
+    return mapped_console.replace(" ", "_")
+
+
+def raw_url(repo: str, path: str) -> str:
+    """
+    Get the raw download url for a file in a libretro-thumbnails repository.
+    """
+    return f"{GITHUB_RAW_URL}/{THUMBNAILS_ORG}/{repo}/HEAD/{urllib.parse.quote(path)}"
+
+
+def github_headers() -> dict[str, str]:
+    """
+    Get the headers for GitHub API requests.
+
+    Unauthenticated requests are limited to 60 an hour, so a GITHUB_TOKEN
+    can be set to raise the limit.
+    """
+    headers = {"Accept": "application/vnd.github+json"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+# cache for 1 day. Failures raise instead of returning, so they aren't cached.
 @cache(expire=60 * 60 * 24)
-def get_games_from_libretro(base_url: str) -> dict[str, str]:
+def get_games_from_libretro(repo: str, image_folder: str) -> dict[str, list]:
     """
-    Get the games from the libretro api.
+    Get the games from the libretro-thumbnails repository.
+
+    Maps each scrubbed game name to [file name, is symlink].
     """
-    logger.info("getting games from libretro", extra={"base_url": base_url})
-    response = requests.get(base_url, timeout=10)
-    if response.status_code != 200:
+    url = f"{GITHUB_API_URL}/repos/{THUMBNAILS_ORG}/{repo}/git/trees/HEAD:{image_folder}"
+    logger.info("getting games from libretro", extra={"url": url})
+    try:
+        response = requests.get(url, headers=github_headers(), timeout=30)
+    except requests.RequestException as e:
+        raise ThumbnailSourceError(f"could not list {repo}/{image_folder}: {e}") from e
+
+    if response.status_code == 404:
+        logger.warning("no thumbnail folder", extra={"url": url})
         return {}
+    if response.status_code != 200:
+        raise ThumbnailSourceError(
+            f"could not list {repo}/{image_folder}: HTTP {response.status_code}"
+        )
 
-    html = response.text
-    soup = BeautifulSoup(html, "html.parser")
-    links = soup.find_all("a")
+    data = response.json()
+    if data.get("truncated"):
+        logger.warning("thumbnail listing truncated", extra={"url": url})
 
-    game_mapping = {
-        scrub_game_name(link.text): link.get("href")
-        for link in links
-        if link.get("href").endswith(".png")
-    }
+    game_mapping = {}
+    for entry in data.get("tree", []):
+        path = entry.get("path", "")
+        if entry.get("type") != "blob" or not path.endswith(".png"):
+            continue
+
+        is_symlink = entry.get("mode") == GIT_SYMLINK_MODE
+        name = scrub_game_name(path)
+        # prefer real images over symlinks when names collide
+        existing = game_mapping.get(name)
+        if existing and is_symlink and not existing[1]:
+            continue
+        game_mapping[name] = [path, is_symlink]
 
     return game_mapping
+
+
+def image_url(repo: str, image_folder: str, file_name: str, is_symlink: bool) -> str:
+    """
+    Get the download url for an image.
+
+    GitHub serves a symlink's target path rather than the image it points
+    to, so symlinks are resolved first.
+    """
+    path = f"{image_folder}/{file_name}"
+    if not is_symlink:
+        return raw_url(repo, path)
+
+    return resolve_symlink(repo, path)
+
+
+@functools.lru_cache(maxsize=4096)
+def resolve_symlink(repo: str, path: str) -> str:
+    """
+    Get the download url of the file a symlink in the repository points to.
+    """
+    url = raw_url(repo, path)
+    try:
+        response = requests.get(url, timeout=10)
+    except requests.RequestException as e:
+        raise ThumbnailSourceError(f"could not resolve {repo}/{path}: {e}") from e
+    if response.status_code != 200:
+        raise ThumbnailSourceError(
+            f"could not resolve {repo}/{path}: HTTP {response.status_code}"
+        )
+
+    target = posixpath.normpath(
+        posixpath.join(posixpath.dirname(path), response.text.strip())
+    )
+    if target.startswith("../"):
+        raise ThumbnailSourceError(f"symlink {repo}/{path} points outside the repo")
+
+    return raw_url(repo, target)
 
 
 async def process_game_list(
@@ -227,10 +334,9 @@ async def process_game_list(
         logger.warning("no image folder found", extra={"image_type": image_type})
         return {}, {}
 
-    base_url = f"https://thumbnails.libretro.com/{mapped_console}/{image_folder}/"
-    quoted_base_url = urllib.parse.quote(base_url, safe=":/")
+    repo = thumbnail_repo(mapped_console)
 
-    game_mapping = await get_games_from_libretro(base_url)
+    game_mapping = await get_games_from_libretro(repo, image_folder)
     if len(game_mapping) == 0:
         logger.warning("no games found", extra={"console": console})
         return {}, {}
@@ -251,7 +357,7 @@ async def process_game_list(
         scrubbed_game = scrub_game_name(game)
         exact_match = game_mapping.get(scrubbed_game, None)
         if exact_match:
-            matches[game] = f"{quoted_base_url}{exact_match}"
+            matches[game] = exact_match
             del game_mapping[scrubbed_game]
             exact_matches.append(game)
 
@@ -302,7 +408,11 @@ async def process_game_list(
             )
             continue
 
-        image_name = game_mapping[best_match[0]]
-        matches[game] = f"{quoted_base_url}{image_name}"
+        matches[game] = game_mapping[best_match[0]]
+
+    for game, (file_name, is_symlink) in matches.items():
+        matches[game] = await asyncio.to_thread(
+            image_url, repo, image_folder, file_name, is_symlink
+        )
 
     return matches, all_games

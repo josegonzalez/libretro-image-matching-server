@@ -61,8 +61,8 @@ The response will be in JSON format:
 {
   "console": "GB",
   "matches": {
-    "Pokemon Red (USA).gb": "https://thumbnails.libretro.com/...",
-    "Pokemon Blue (USA).gb": "https://thumbnails.libretro.com/..."
+    "Pokemon Red (USA).gb": "https://raw.githubusercontent.com/libretro-thumbnails/...",
+    "Pokemon Blue (USA).gb": "https://raw.githubusercontent.com/libretro-thumbnails/..."
   }
 }
 ```
@@ -70,9 +70,15 @@ The response will be in JSON format:
 Or in plain text format (when `Content-Type` is `text/plain`):
 
 ```
-Pokemon Red (USA).gb    https://thumbnails.libretro.com/...
-Pokemon Blue (USA).gb   https://thumbnails.libretro.com/...
+Pokemon Red (USA).gb    https://raw.githubusercontent.com/libretro-thumbnails/...
+Pokemon Blue (USA).gb   https://raw.githubusercontent.com/libretro-thumbnails/...
 ```
+
+### Thumbnail source
+
+Thumbnails come from the [libretro-thumbnails](https://github.com/libretro-thumbnails) GitHub repositories, since `thumbnails.libretro.com` no longer serves them. Folder listings use the GitHub API and are cached for a day per console and image type. Unauthenticated API requests are limited to 60 an hour, so set `GITHUB_TOKEN` to a token with no scopes to raise the limit.
+
+If a listing can't be fetched, the server responds with `502` instead of an empty list.
 
 ### Supported Consoles
 
