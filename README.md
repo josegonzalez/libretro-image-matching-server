@@ -55,11 +55,11 @@ The GitHub API allows 60 unauthenticated requests per hour. Set the `GITHUB_TOKE
 
 ### Matching
 
-Each ROM filename is matched to a thumbnail in the following order:
+Each ROM filename is matched to a thumbnail in the following order. Hidden files, `map.txt` and files ending in `.disabled` are ignored.
 
-1. The thumbnail RetroArch would look up for the ROM: the filename without its extension, with any of ``& * / : ` " < > ? \ |`` replaced by `_`. For example, `Sonic & Knuckles (USA).md` matches `Sonic _ Knuckles (USA).png`.
+1. The thumbnail RetroArch would look up for the ROM: the filename without its extension, with any of ``& * / : ` " < > ? \ |`` replaced by `_`. For example, `Sonic & Knuckles (USA).md` matches `Sonic _ Knuckles (USA).png`. The `.1` romm adds to duplicate files is removed along with the extension, so `Mega Man X4 (USA).1.chd` matches `Mega Man X4 (USA).png`.
 2. The title-only thumbnail RetroArch falls back to: the same name cut at the first ` (`, such as `Final Fantasy II.png` for `Final Fantasy II (USA) (Rev A).sfc`.
-3. The closest variant of the same title, ignoring the tags in parentheses and brackets. Variants sharing the most tags (region, languages, revision) with the ROM win, then those with the fewest tags the ROM does not have. For example, `Donkey Kong Country (USA) (Rev A).sfc` matches `Donkey Kong Country (USA).png`. Standalone uppercase Roman numerals from `I` to `XXXIX` are treated as the same as their Arabic numbers, so `Final Fantasy 2 (USA).sfc` matches `Final Fantasy II (USA).png`.
+3. The closest variant of the same title, ignoring the tags in parentheses and brackets, case and punctuation. For example, `SEGA Rally Championship (USA).gba` matches `Sega Rally Championship (USA).png`, and `Sonic & Knuckles (World) (Lock-on).bin` matches `Sonic _ Knuckles (World).png`. Variants sharing the most tags (region, languages, revision) with the ROM win, then those with the fewest tags the ROM does not have. For example, `Donkey Kong Country (USA) (Rev A).sfc` matches `Donkey Kong Country (USA).png`. Standalone uppercase Roman numerals from `I` to `XXXIX` are treated as the same as their Arabic numbers, so `Final Fantasy 2 (USA).sfc` matches `Final Fantasy II (USA).png`.
 4. A fuzzy match on the title, using the closest variant of the matched title. Titles already matched by another ROM in the first three steps are skipped. Only titles with the same numbers are fuzzy matched, so a ROM never matches a different game in the same series. For example, `Final Fantasy 7 (USA).sfc` does not match `Final Fantasy V (Japan).png`.
 
 ### Testing
