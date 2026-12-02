@@ -106,9 +106,19 @@ def run(coroutine):
     return asyncio.run(coroutine)
 
 
+def test_strip_extension():
+    assert main.strip_extension("Advance Wars (USA).gba") == "Advance Wars (USA)"
+    assert main.strip_extension("Mega Man X4 (USA).1.chd") == "Mega Man X4 (USA)"
+    assert main.strip_extension("Virtua Striker 2 Ver. 2000.1 (Europe).chd") == (
+        "Virtua Striker 2 Ver. 2000.1 (Europe)"
+    )
+    assert main.strip_extension("sf2.zip") == "sf2"
+
+
 def test_scrub_game_name():
-    assert main.scrub_game_name("Advance Wars (USA).gba") == "Advance Wars"
-    assert main.scrub_game_name("Megaman Zero [!] (Europe).zip") == "Mega Man Zero"
+    assert main.scrub_game_name("Advance Wars (USA)") == "Advance Wars"
+    assert main.scrub_game_name("Megaman Zero [!] (Europe)") == "Mega Man Zero"
+    assert main.scrub_game_name("Namco Gallery Vol.2") == "Namco Gallery Vol.2"
 
 
 def test_normalize_numerals():
@@ -137,7 +147,20 @@ def test_title_numbers():
 
 
 def test_match_title():
-    assert main.match_title("Final Fantasy II (USA) (Rev 1).sfc") == "Final Fantasy 2"
+    assert main.match_title("Final Fantasy II (USA) (Rev 1)") == "Final Fantasy 2"
+
+
+def test_rom_title():
+    assert main.rom_title("Final Fantasy II (USA) (Rev 1).sfc") == "Final Fantasy 2"
+    assert main.rom_title("Mega Man X4 (USA).1.chd") == "Mega Man X4"
+
+
+def test_title_key():
+    assert main.title_key("Sonic & Knuckles") == "sonic knuckles"
+    assert main.title_key("Sonic _ Knuckles") == "sonic knuckles"
+    assert main.title_key("SEGA Smash Pack") == "sega smash pack"
+    assert main.title_key("Cyber-Core") == "cyber core"
+    assert main.title_key("I Spy - Castle") == "i spy castle"
 
 
 def test_github_repo_name():
@@ -419,7 +442,7 @@ def test_best_variant_prefers_region_over_revision():
     candidates = [
         name.removesuffix(".png")
         for name in DONKEY_KONG_COUNTRY_BOXARTS
-        if main.scrub_game_name(name) == "Donkey Kong Country"
+        if main.scrub_game_name(name.removesuffix(".png")) == "Donkey Kong Country"
     ]
 
     assert main.best_variant("Donkey Kong Country (USA) (Rev A).sfc", candidates) == (
@@ -543,3 +566,62 @@ def test_matches_claimed_title_is_not_fuzzy_matched(monkeypatch):
     )
 
     assert matches == {"Mega Man X (USA).sfc": "Mega Man X (USA).png"}
+
+
+def test_matches_title_with_ampersand_variant(monkeypatch):
+    rom = "Barbie - Jet, Set & Style! (USA) (En,Fr) (Rev 1) (NDSi Enhanced).sfc"
+
+    matches = snes_matches(
+        monkeypatch,
+        [
+            "Barbie - Jet, Set _ Style! (Europe) (En,Fr,Nl) (NDSi Enhanced).png",
+            "Barbie - Jet, Set _ Style! (USA) (En,Fr) (NDSi Enhanced).png",
+        ],
+        ["Barbie - Jet, Set & Style! (USA) (En,Fr) (NDSi Enhanced).sfc", rom],
+    )
+
+    assert matches[rom] == "Barbie - Jet, Set _ Style! (USA) (En,Fr) (NDSi Enhanced).png"
+
+
+def test_matches_lock_on_variant_to_its_own_title(monkeypatch):
+    matches = snes_matches(
+        monkeypatch,
+        [
+            "Sonic _ Knuckles (World).png",
+            "Sonic _ Knuckles + Sonic The Hedgehog (USA).png",
+        ],
+        ["Sonic & Knuckles (World).sfc", "Sonic & Knuckles (World) (Lock-on).bin"],
+    )
+
+    assert matches["Sonic & Knuckles (World) (Lock-on).bin"] == "Sonic _ Knuckles (World).png"
+
+
+def test_matches_romm_duplicate_suffix(monkeypatch):
+    matches = snes_matches(
+        monkeypatch, ["Mega Man X4 (USA).png"], ["Mega Man X4 (USA).1.chd"]
+    )
+
+    assert matches == {"Mega Man X4 (USA).1.chd": "Mega Man X4 (USA).png"}
+
+
+def test_matches_title_ignoring_case_and_punctuation(monkeypatch):
+    matches = snes_matches(
+        monkeypatch,
+        ["WipEout 3 (USA) (Demo).png", "Wipeout 3 (USA).png", "Cyber Core (USA).png"],
+        ["WipEout 3 (USA).chd", "Cyber-Core (USA).pce"],
+    )
+
+    assert matches == {
+        "WipEout 3 (USA).chd": "Wipeout 3 (USA).png",
+        "Cyber-Core (USA).pce": "Cyber Core (USA).png",
+    }
+
+
+def test_matches_ignores_non_rom_files(monkeypatch):
+    matches = snes_matches(
+        monkeypatch,
+        ["Final Fantasy II (USA).png"],
+        ["map.txt", "Final Fantasy II (USA).sfc.disabled", "Final Fantasy II (USA).sfc"],
+    )
+
+    assert matches == {"Final Fantasy II (USA).sfc": "Final Fantasy II (USA).png"}

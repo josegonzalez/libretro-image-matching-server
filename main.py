@@ -121,6 +121,14 @@ ROMAN_VALUES = {"I": 1, "V": 5, "X": 10}
 # standalone arabic numbers, such as the 2 in "Donkey Kong Country 2"
 TITLE_NUMBER = re.compile(r"(?<![\w-])\d+(?![\w-])")
 
+# a rom file extension, along with the ".1" romm adds to duplicate files such as
+# "Mega Man X4 (USA).1.chd"
+ROM_EXTENSION = re.compile(r"(?:(?<=\))\.\d+)?\.\w+$")
+
+# files a rom folder can contain that are not roms
+IGNORED_FILES = {"map.txt", "neogeo.zip"}
+IGNORED_SUFFIXES = (".disabled",)
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -189,12 +197,17 @@ async def handle_rom_list(console: str, image_type: str, request: Request):
     )
 
 
+def strip_extension(game_name: str) -> str:
+    """
+    Remove the file extension from a rom filename.
+    """
+    return ROM_EXTENSION.sub("", game_name)
+
+
 def scrub_game_name(game_name: str) -> str:
     """
     Scrub the game name.
     """
-    game_name = re.sub(r"\.\w+$", "", game_name)
-
     # remove the contents inside of parenthesis or brackets
     game_name = re.sub(r"\s*\([^)]*\)", "", game_name)
     game_name = re.sub(r"\s*\[[^\]]*\]", "", game_name)
@@ -251,6 +264,25 @@ def match_title(name: str) -> str:
     return normalize_numerals(scrub_game_name(name))
 
 
+def rom_title(game_name: str) -> str:
+    """
+    Get the title used to match a rom filename.
+    """
+    return match_title(strip_extension(game_name))
+
+
+def title_key(title: str) -> str:
+    """
+    Get the key used to compare titles.
+
+    Case, punctuation and the characters RetroArch replaces in thumbnail names
+    are ignored, so "Sonic & Knuckles", "Sonic _ Knuckles" and "SONIC KNUCKLES"
+    share a key.
+    """
+    title = THUMBNAIL_SANITIZED_CHARS.sub(" ", title).casefold()
+    return " ".join(re.sub(r"[\W_]+", " ", title).split())
+
+
 def thumbnail_stem(filename: str) -> str:
     """
     Get the thumbnail name for an image filename.
@@ -265,7 +297,7 @@ def thumbnail_name(game_name: str) -> str:
     The extension is removed and characters that are not allowed in thumbnail
     filenames are replaced with an underscore.
     """
-    return THUMBNAIL_SANITIZED_CHARS.sub("_", re.sub(r"\.\w+$", "", game_name))
+    return THUMBNAIL_SANITIZED_CHARS.sub("_", strip_extension(game_name))
 
 
 def short_thumbnail_name(game_name: str) -> typing.Optional[str]:
@@ -486,8 +518,13 @@ async def process_game_list(
     Process the game list.
     """
     games = [game.strip() for game in body.decode("utf-8").split("\n") if game.strip()]
-    games = [game for game in games if not game.startswith(".")]
-    games = [game for game in games if game != "neogeo.zip"]
+    games = [
+        game
+        for game in games
+        if not game.startswith(".")
+        and game not in IGNORED_FILES
+        and not game.endswith(IGNORED_SUFFIXES)
+    ]
 
     mapped_console = rom_mapping.get(console, None)
     if not mapped_console:
@@ -515,8 +552,11 @@ async def process_game_list(
     ]
 
     titles: dict[str, list[str]] = {}
+    title_keys: dict[str, list[str]] = {}
     for name in game_mapping:
-        titles.setdefault(match_title(name), []).append(name)
+        title = match_title(name)
+        titles.setdefault(title, []).append(name)
+        title_keys.setdefault(title_key(title), []).append(name)
 
     # match the thumbnail names RetroArch looks up, then the closest variant of
     # the same title. titles matched here are left out of fuzzy matching.
@@ -525,13 +565,13 @@ async def process_game_list(
     for game in games:
         name = thumbnail_name(game)
         short_name = short_thumbnail_name(game)
-        scrubbed_game = match_title(game)
+        key = title_key(rom_title(game))
         if name in game_mapping:
             match = name
         elif short_name in game_mapping:
             match = short_name
-        elif scrubbed_game in titles:
-            match = best_variant(game, titles[scrubbed_game])
+        elif key in title_keys:
+            match = best_variant(game, title_keys[key])
         else:
             unmatched_games.append(game)
             continue
@@ -550,7 +590,7 @@ async def process_game_list(
             titles_by_numbers.setdefault(title_numbers(title), []).append(title)
 
     for game in games:
-        scrubbed_game = match_title(game)
+        scrubbed_game = rom_title(game)
         game_names = titles_by_numbers.get(title_numbers(scrubbed_game), [])
 
         best_match = None
