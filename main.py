@@ -10,6 +10,7 @@ The response is a json object with the console and the list of matches.
 
 import json
 import logging
+import os
 import re
 import typing
 import urllib.parse
@@ -30,6 +31,21 @@ setup_logging()
 logger = logging.getLogger(__name__)
 
 MIN_MATCH_SCORE = 90
+
+CACHE_EXPIRE_SECONDS = 60 * 60 * 24
+REQUEST_TIMEOUT_SECONDS = 10
+
+LIBRETRO_HOST = "https://thumbnails.libretro.com"
+GITHUB_API_URL = "https://api.github.com"
+GITHUB_RAW_URL = "https://raw.githubusercontent.com"
+GITHUB_ORG = "libretro-thumbnails"
+GITHUB_BRANCH = "master"
+
+IMAGE_FOLDERS = {
+    "boxart": "Named_Boxarts",
+    "snap": "Named_Snaps",
+    "title": "Named_Titles",
+}
 
 
 rom_mapping = {
@@ -178,33 +194,171 @@ def scrub_game_name(game_name: str) -> str:
     return game_name.strip()
 
 
-# cache for 1 day
-@cache(expire=60 * 60 * 24)
-def get_games_from_libretro(base_url: str) -> dict[str, str]:
+class ThumbnailSourceError(Exception):
     """
-    Get the games from the libretro api.
+    Raised when a thumbnail source cannot list images.
+
+    Raising instead of returning an empty mapping keeps failures out of the cache,
+    so a source that is down is retried on the next request.
     """
-    logger.info("getting games from libretro", extra={"base_url": base_url})
-    response = requests.get(base_url, timeout=10)
+
+
+def thumbnail_hosts() -> list[str]:
+    """
+    Get the libretro-layout hosts to try, in order.
+
+    Hosts from the comma-separated THUMBNAIL_HOSTS environment variable are tried
+    first, followed by the official libretro thumbnails server.
+    """
+    hosts = []
+    for host in os.environ.get("THUMBNAIL_HOSTS", "").split(","):
+        host = host.strip().rstrip("/")
+        if host and host not in hosts:
+            hosts.append(host)
+
+    if LIBRETRO_HOST not in hosts:
+        hosts.append(LIBRETRO_HOST)
+
+    return hosts
+
+
+def github_repo_name(system: str) -> str:
+    """
+    Get the libretro-thumbnails github repository name for a system.
+    """
+    return system.replace(" ", "_")
+
+
+def quote_path(path: str) -> str:
+    """
+    Quote a url path segment.
+    """
+    return urllib.parse.quote(path, safe="")
+
+
+@cache(expire=CACHE_EXPIRE_SECONDS)
+def list_libretro_layout_host(host: str, system: str, image_folder: str) -> dict[str, str]:
+    """
+    List the images for a system from a host with the libretro thumbnails layout.
+
+    Returns a mapping of scrubbed game name to image url.
+    """
+    base_url = f"{host}/{quote_path(system)}/{quote_path(image_folder)}/"
+    logger.info("listing images from host", extra={"base_url": base_url})
+    response = requests.get(base_url, timeout=REQUEST_TIMEOUT_SECONDS)
     if response.status_code != 200:
-        return {}
+        raise ThumbnailSourceError(
+            f"{base_url} returned status code {response.status_code}"
+        )
 
-    html = response.text
-    soup = BeautifulSoup(html, "html.parser")
-    links = soup.find_all("a")
+    soup = BeautifulSoup(response.text, "html.parser")
+    game_mapping = {}
+    for link in soup.find_all("a"):
+        href = link.get("href") or ""
+        filename = urllib.parse.unquote(href.split("?")[0].rsplit("/", 1)[-1])
+        if not filename.endswith(".png"):
+            continue
 
-    game_mapping = {
-        scrub_game_name(link.text): link.get("href")
-        for link in links
-        if link.get("href").endswith(".png")
-    }
+        game_mapping[scrub_game_name(filename)] = f"{base_url}{quote_path(filename)}"
+
+    if not game_mapping:
+        raise ThumbnailSourceError(f"{base_url} did not list any images")
 
     return game_mapping
 
 
+def github_get(url: str) -> dict:
+    """
+    Fetch a json document from the github api.
+    """
+    headers = {"Accept": "application/vnd.github+json"}
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    response = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
+    if response.status_code != 200:
+        raise ThumbnailSourceError(f"{url} returned status code {response.status_code}")
+
+    return response.json()
+
+
+@cache(expire=CACHE_EXPIRE_SECONDS)
+def list_github(system: str, image_folder: str) -> dict[str, str]:
+    """
+    List the images for a system from the libretro-thumbnails github repositories.
+
+    Returns a mapping of scrubbed game name to image url.
+    """
+    repo = github_repo_name(system)
+    repo_url = f"{GITHUB_API_URL}/repos/{GITHUB_ORG}/{quote_path(repo)}"
+    logger.info("listing images from github", extra={"repo": repo})
+
+    root = github_get(f"{repo_url}/git/trees/{GITHUB_BRANCH}")
+    folder_sha = next(
+        (
+            entry.get("sha")
+            for entry in root.get("tree", [])
+            if entry.get("path") == image_folder and entry.get("type") == "tree"
+        ),
+        None,
+    )
+    if not folder_sha:
+        raise ThumbnailSourceError(f"{repo} does not contain {image_folder}")
+
+    folder = github_get(f"{repo_url}/git/trees/{folder_sha}")
+    if folder.get("truncated"):
+        logger.warning(
+            "github tree listing truncated",
+            extra={"repo": repo, "image_folder": image_folder},
+        )
+
+    base_url = (
+        f"{GITHUB_RAW_URL}/{GITHUB_ORG}/{quote_path(repo)}/{GITHUB_BRANCH}/"
+        f"{quote_path(image_folder)}/"
+    )
+    game_mapping = {
+        scrub_game_name(entry["path"]): f"{base_url}{quote_path(entry['path'])}"
+        for entry in folder.get("tree", [])
+        if entry.get("type") == "blob" and entry.get("path", "").endswith(".png")
+    }
+
+    if not game_mapping:
+        raise ThumbnailSourceError(f"{repo}/{image_folder} does not contain any images")
+
+    return game_mapping
+
+
+async def get_game_mapping(system: str, image_folder: str) -> dict[str, str]:
+    """
+    Get the images for a system from the first thumbnail source that lists any.
+
+    Sources are tried in order: THUMBNAIL_HOSTS, the libretro thumbnails server,
+    then the libretro-thumbnails github repositories.
+    """
+    for host in thumbnail_hosts():
+        try:
+            return dict(await list_libretro_layout_host(host, system, image_folder))
+        except (ThumbnailSourceError, requests.RequestException) as e:
+            logger.warning(
+                "thumbnail host unavailable",
+                extra={"host": host, "system": system, "error": str(e)},
+            )
+
+    try:
+        return dict(await list_github(system, image_folder))
+    except (ThumbnailSourceError, requests.RequestException, ValueError) as e:
+        logger.warning(
+            "github thumbnails unavailable",
+            extra={"system": system, "error": str(e)},
+        )
+
+    return {}
+
+
 async def process_game_list(
     console: str, body: bytes, image_type: str
-) -> dict[str, str]:
+) -> tuple[dict[str, str], list[str]]:
     """
     Process the game list.
     """
@@ -215,25 +369,17 @@ async def process_game_list(
     mapped_console = rom_mapping.get(console, None)
     if not mapped_console:
         logger.warning("no mapped console found", extra={"console": console})
-        return {}, {}
+        return {}, []
 
-    image_folders = {
-        "boxart": "Named_Boxarts",
-        "snap": "Named_Snaps",
-        "title": "Named_Titles",
-    }
-    image_folder = image_folders.get(image_type, None)
+    image_folder = IMAGE_FOLDERS.get(image_type, None)
     if not image_folder:
         logger.warning("no image folder found", extra={"image_type": image_type})
-        return {}, {}
+        return {}, []
 
-    base_url = f"https://thumbnails.libretro.com/{mapped_console}/{image_folder}/"
-    quoted_base_url = urllib.parse.quote(base_url, safe=":/")
-
-    game_mapping = await get_games_from_libretro(base_url)
+    game_mapping = await get_game_mapping(mapped_console, image_folder)
     if len(game_mapping) == 0:
         logger.warning("no games found", extra={"console": console})
-        return {}, {}
+        return {}, []
 
     matches = {}
 
@@ -251,7 +397,7 @@ async def process_game_list(
         scrubbed_game = scrub_game_name(game)
         exact_match = game_mapping.get(scrubbed_game, None)
         if exact_match:
-            matches[game] = f"{quoted_base_url}{exact_match}"
+            matches[game] = exact_match
             del game_mapping[scrubbed_game]
             exact_matches.append(game)
 
@@ -302,7 +448,6 @@ async def process_game_list(
             )
             continue
 
-        image_name = game_mapping[best_match[0]]
-        matches[game] = f"{quoted_base_url}{image_name}"
+        matches[game] = game_mapping[best_match[0]]
 
     return matches, all_games
