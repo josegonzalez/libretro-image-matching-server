@@ -113,6 +113,14 @@ common_renames = {
 # characters RetroArch replaces with an underscore in thumbnail filenames
 THUMBNAIL_SANITIZED_CHARS = re.compile(r'[&*/:`"<>?\\|]')
 
+# standalone uppercase roman numerals from 1 to 39. hyphenated words such as
+# X-Men are not numerals.
+ROMAN_NUMERAL = re.compile(r"(?<![\w-])X{0,3}(?:IX|IV|V?I{0,3})(?![\w-])")
+ROMAN_VALUES = {"I": 1, "V": 5, "X": 10}
+
+# standalone arabic numbers, such as the 2 in "Donkey Kong Country 2"
+TITLE_NUMBER = re.compile(r"(?<![\w-])\d+(?![\w-])")
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -195,6 +203,52 @@ def scrub_game_name(game_name: str) -> str:
         game_name = game_name.replace(old_name, new_name)
 
     return game_name.strip()
+
+
+def roman_to_int(numeral: str) -> int:
+    """
+    Convert a roman numeral made of I, V and X to an integer.
+    """
+    total = 0
+    for index, char in enumerate(numeral):
+        value = ROMAN_VALUES[char]
+        if index + 1 < len(numeral) and value < ROMAN_VALUES[numeral[index + 1]]:
+            total -= value
+        else:
+            total += value
+
+    return total
+
+
+def normalize_numerals(title: str) -> str:
+    """
+    Replace the standalone roman numerals in a title with arabic numbers.
+    """
+
+    def replace(match: re.Match) -> str:
+        numeral = match.group(0)
+        if not numeral:
+            return numeral
+        return str(roman_to_int(numeral))
+
+    return ROMAN_NUMERAL.sub(replace, title)
+
+
+def title_numbers(title: str) -> tuple[str, ...]:
+    """
+    Get the standalone numbers in a title, in order.
+    """
+    return tuple(TITLE_NUMBER.findall(normalize_numerals(title)))
+
+
+def match_title(name: str) -> str:
+    """
+    Get the title used to match a rom or thumbnail name.
+
+    Tags are removed and roman numerals are replaced with arabic numbers, so
+    "Final Fantasy 2 (USA)" and "Final Fantasy II (USA)" share a title.
+    """
+    return normalize_numerals(scrub_game_name(name))
 
 
 def thumbnail_stem(filename: str) -> str:
@@ -462,7 +516,7 @@ async def process_game_list(
 
     titles: dict[str, list[str]] = {}
     for name in game_mapping:
-        titles.setdefault(scrub_game_name(name), []).append(name)
+        titles.setdefault(match_title(name), []).append(name)
 
     # match the thumbnail names RetroArch looks up, then the closest variant of
     # the same title. titles matched here are left out of fuzzy matching.
@@ -471,7 +525,7 @@ async def process_game_list(
     for game in games:
         name = thumbnail_name(game)
         short_name = short_thumbnail_name(game)
-        scrubbed_game = scrub_game_name(game)
+        scrubbed_game = match_title(game)
         if name in game_mapping:
             match = name
         elif short_name in game_mapping:
@@ -483,14 +537,21 @@ async def process_game_list(
             continue
 
         matches[game] = game_mapping[match]
-        claimed_titles.add(scrub_game_name(match))
+        claimed_titles.add(match_title(match))
 
     all_games = games.copy()
     games = unmatched_games
 
-    game_names = [title for title in titles if title not in claimed_titles]
+    # titles with different numbers are different games in a series, so only
+    # titles with the same numbers are fuzzy matched
+    titles_by_numbers: dict[tuple[str, ...], list[str]] = {}
+    for title in titles:
+        if title not in claimed_titles:
+            titles_by_numbers.setdefault(title_numbers(title), []).append(title)
+
     for game in games:
-        scrubbed_game = scrub_game_name(game)
+        scrubbed_game = match_title(game)
+        game_names = titles_by_numbers.get(title_numbers(scrubbed_game), [])
 
         best_match = None
         for fuzzer in fuzzers:
