@@ -625,3 +625,76 @@ def test_matches_ignores_non_rom_files(monkeypatch):
     )
 
     assert matches == {"Final Fantasy II (USA).sfc": "Final Fantasy II (USA).png"}
+
+
+def test_is_alternate_title():
+    assert main.is_alternate_title(
+        "Tennis Ace", "Tennis Ace _ Super Tennis"
+    )
+    assert main.is_alternate_title(
+        "Davis Cup World Tour", "Davis Cup Tennis ~ Davis Cup World Tour"
+    )
+    assert main.is_alternate_title(
+        "F-16 Fighter", "F-16 Fighting Falcon _ F-16 Fighter _ F16 Falcon Fighter"
+    )
+    assert not main.is_alternate_title("Sonic", "Sonic _ Knuckles")
+    assert not main.is_alternate_title("Pro Wrestling", "Zen-Nihon Pro Wrestling Jet")
+    assert not main.is_alternate_title("Pokemon", "Pokemon - Evolved Version")
+    assert not main.is_alternate_title(
+        "Relay Station", "Welcome to Animal Crossing - Wild World - Relay Station"
+    )
+
+
+def test_is_fuzzy_candidate():
+    assert main.is_fuzzy_candidate("Gunpey")
+    assert not main.is_fuzzy_candidate("R")
+    assert not main.is_fuzzy_candidate("Es")
+    assert not main.is_fuzzy_candidate("Y.s")
+
+
+def test_matches_short_title_only_exactly(monkeypatch):
+    matches = snes_matches(
+        monkeypatch,
+        ["R (Japan).png", "Es (Japan) (Disc 1).png"],
+        ["R (Japan).chd", "GameShark CDX (USA) (Unl) (v3.4).chd", "Toys R Us Demo Disc (USA).chd"],
+    )
+
+    assert matches == {"R (Japan).chd": "R (Japan).png"}
+
+
+def test_matches_contained_title_is_not_fuzzy_matched(monkeypatch):
+    roms = [
+        "Super Key (World) (v4.0) (Unl).nds",
+        "Zen-Nihon Pro Wrestling Jet (Japan) (SGB Enhanced).gb",
+        "Pokemon - Evolved Version (USA, Europe).gba",
+        "Aero the Acro-Bat (USA).gba",
+        "Pac-Man World (USA) (Demo).chd",
+        "Official U.S. PlayStation Magazine Demo Disc 11 (USA).chd",
+    ]
+
+    matches = snes_matches(
+        monkeypatch,
+        [
+            "Super Monkey Ball DS (Japan).png",
+            "Pro Wrestling (Japan).png",
+            "Pokemon (USA).png",
+            "Aero the Acro-Bat - Rascal Rival Revenge (USA).png",
+            "Pac-Man World 20th Anniversary (Europe).png",
+            "XI [sai] (Japan) (En,Ja).png",
+        ],
+        roms,
+    )
+
+    assert matches == {}
+
+
+def test_matches_alternate_title(monkeypatch):
+    matches = snes_matches(
+        monkeypatch,
+        ["World Soccer _ Great Soccer _ Super Futebol (World).png"],
+        ["World Soccer (World).sms"],
+    )
+
+    assert matches == {
+        "World Soccer (World).sms": "World Soccer _ Great Soccer _ Super Futebol (World).png"
+    }

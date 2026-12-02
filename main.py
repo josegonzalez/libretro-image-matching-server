@@ -125,6 +125,14 @@ TITLE_NUMBER = re.compile(r"(?<![\w-])\d+(?![\w-])")
 # "Mega Man X4 (USA).1.chd"
 ROM_EXTENSION = re.compile(r"(?:(?<=\))\.\d+)?\.\w+$")
 
+# separators between the alternate names of a game, such as
+# "Tennis Ace _ Super Tennis" or "Davis Cup Tennis ~ Davis Cup World Tour"
+ALTERNATE_TITLE_SEPARATOR = re.compile(r"\s+[_~/]\s+")
+
+# titles shorter than this many letters and digits are not fuzzy matched, as
+# they are contained in too many other titles
+MIN_FUZZY_TITLE_LENGTH = 4
+
 # files a rom folder can contain that are not roms
 IGNORED_FILES = {"map.txt", "neogeo.zip"}
 IGNORED_SUFFIXES = (".disabled",)
@@ -281,6 +289,30 @@ def title_key(title: str) -> str:
     """
     title = THUMBNAIL_SANITIZED_CHARS.sub(" ", title).casefold()
     return " ".join(re.sub(r"[\W_]+", " ", title).split())
+
+
+def is_alternate_title(first: str, second: str) -> bool:
+    """
+    Check whether the shorter title is one of the alternate names of the longer.
+
+    Thumbnail names list the alternate names of a game separated by " _ ",
+    " ~ " or " / ", such as "Tennis Ace _ Super Tennis". Alternates of a single
+    word are skipped, as "Sonic _ Knuckles" is one game rather than "Sonic".
+    """
+    shorter, longer = sorted([first, second], key=len)
+    alternates = {
+        title_key(alternate)
+        for alternate in ALTERNATE_TITLE_SEPARATOR.split(longer)
+        if len(title_key(alternate).split()) > 1
+    }
+    return title_key(shorter) in alternates
+
+
+def is_fuzzy_candidate(title: str) -> bool:
+    """
+    Check whether a thumbnail title is long enough to be fuzzy matched.
+    """
+    return len(re.sub(r"[\W_]", "", title)) >= MIN_FUZZY_TITLE_LENGTH
 
 
 def thumbnail_stem(filename: str) -> str:
@@ -547,8 +579,6 @@ async def process_game_list(
         fuzz.ratio,
         fuzz.token_sort_ratio,
         fuzz.token_set_ratio,
-        fuzz.partial_ratio,
-        fuzz.partial_token_sort_ratio,
     ]
 
     titles: dict[str, list[str]] = {}
@@ -586,7 +616,7 @@ async def process_game_list(
     # titles with the same numbers are fuzzy matched
     titles_by_numbers: dict[tuple[str, ...], list[str]] = {}
     for title in titles:
-        if title not in claimed_titles:
+        if title not in claimed_titles and is_fuzzy_candidate(title):
             titles_by_numbers.setdefault(title_numbers(title), []).append(title)
 
     for game in games:
@@ -609,6 +639,22 @@ async def process_game_list(
                         "best_match": best_match[0],
                     },
                 )
+                continue
+
+            # token_set_ratio scores a title contained in another as a perfect
+            # match, so only accept it for alternate names of the same game
+            if fuzzer is fuzz.token_set_ratio and not is_alternate_title(
+                scrubbed_game, best_match[0]
+            ):
+                logger.warning(
+                    "not an alternate title",
+                    extra={
+                        "game": game,
+                        "scrubbed_game": scrubbed_game,
+                        "best_match": best_match[0],
+                    },
+                )
+                best_match = None
                 continue
 
             break
