@@ -111,6 +111,35 @@ def test_scrub_game_name():
     assert main.scrub_game_name("Megaman Zero [!] (Europe).zip") == "Mega Man Zero"
 
 
+def test_normalize_numerals():
+    assert main.normalize_numerals("Final Fantasy II") == "Final Fantasy 2"
+    assert main.normalize_numerals("Final Fantasy V") == "Final Fantasy 5"
+    assert main.normalize_numerals("Final Fantasy VI") == "Final Fantasy 6"
+    assert main.normalize_numerals("Mega Man X") == "Mega Man 10"
+    assert main.normalize_numerals("Romance of the Three Kingdoms XIV") == (
+        "Romance of the Three Kingdoms 14"
+    )
+    assert main.normalize_numerals("Street Fighter II Turbo") == "Street Fighter 2 Turbo"
+    assert main.normalize_numerals("Ys I & II") == "Ys 1 & 2"
+    assert main.normalize_numerals("X-Men") == "X-Men"
+    assert main.normalize_numerals("Zelda DX") == "Zelda DX"
+    assert main.normalize_numerals("Mega Man X2") == "Mega Man X2"
+    assert main.normalize_numerals("Final Fantasy vi") == "Final Fantasy vi"
+
+
+def test_title_numbers():
+    assert main.title_numbers("Donkey Kong Country 2 - Diddy's Kong Quest") == ("2",)
+    assert main.title_numbers("Final Fantasy II") == ("2",)
+    assert main.title_numbers("Ys I & 2") == ("1", "2")
+    assert main.title_numbers("Sonic 3D Blast") == ()
+    assert main.title_numbers("Mega Man X2") == ()
+    assert main.title_numbers("Pac-Man") == ()
+
+
+def test_match_title():
+    assert main.match_title("Final Fantasy II (USA) (Rev 1).sfc") == "Final Fantasy 2"
+
+
 def test_github_repo_name():
     assert main.github_repo_name(GBA) == GBA_REPO
     assert main.github_repo_name("DOS") == "DOS"
@@ -304,6 +333,16 @@ FINAL_FANTASY_II_BOXARTS = (
     "Final Fantasy II (USA).png",
     "Final Fantasy II (USA, Europe) (Rev 1) (Virtual Console).png",
 )
+FINAL_FANTASY_BOXARTS = (
+    "Final Fantasy II (USA) (Rev 1).png",
+    "Final Fantasy II (USA).png",
+    "Final Fantasy III (USA) (Rev 1).png",
+    "Final Fantasy III (USA).png",
+    "Final Fantasy IV (Japan) (Rev 1).png",
+    "Final Fantasy IV (Japan).png",
+    "Final Fantasy V (Japan).png",
+    "Final Fantasy VI (Japan).png",
+)
 DONKEY_KONG_COUNTRY_BOXARTS = (
     "Donkey Kong Country (Europe) (En,Fr,De) (Rev 1).png",
     "Donkey Kong Country (Europe) (En,Fr,De).png",
@@ -455,11 +494,45 @@ def test_matches_closest_variant_of_title(monkeypatch):
 
 
 def test_matches_fuzzy_title_picks_closest_variant(monkeypatch):
-    matches = snes_matches(
-        monkeypatch, FINAL_FANTASY_II_BOXARTS, ["Final Fantasy 2 (USA).sfc"]
-    )
+    rom = "Donkey Kong Country 2 - Diddys Kong Quest (USA) (En,Fr).sfc"
+
+    matches = snes_matches(monkeypatch, DONKEY_KONG_COUNTRY_BOXARTS, [rom])
+
+    assert matches == {
+        rom: "Donkey Kong Country 2 - Diddy's Kong Quest (USA) (En,Fr).png"
+    }
+
+
+def test_matches_arabic_numeral_to_roman_numeral_title(monkeypatch):
+    matches = snes_matches(monkeypatch, FINAL_FANTASY_BOXARTS, ["Final Fantasy 2 (USA).sfc"])
 
     assert matches == {"Final Fantasy 2 (USA).sfc": "Final Fantasy II (USA).png"}
+
+
+def test_matches_roman_numeral_to_arabic_numeral_title(monkeypatch):
+    matches = snes_matches(
+        monkeypatch,
+        ["Super Mario World 2 - Yoshi's Island (USA, Asia) (En,Ja).png"],
+        ["Super Mario World II - Yoshi's Island (USA).sfc"],
+    )
+
+    assert matches == {
+        "Super Mario World II - Yoshi's Island (USA).sfc": (
+            "Super Mario World 2 - Yoshi's Island (USA, Asia) (En,Ja).png"
+        )
+    }
+
+
+def test_matches_missing_sequel_is_not_fuzzy_matched(monkeypatch):
+    roms = ["Final Fantasy 7 (USA).sfc", "Final Fantasy (USA).sfc"]
+
+    assert snes_matches(monkeypatch, FINAL_FANTASY_BOXARTS, roms) == {}
+
+
+def test_matches_missing_numbered_sequel_is_not_fuzzy_matched(monkeypatch):
+    roms = ["Donkey Kong Country 4 - Diddys Kong Quest (USA).sfc"]
+
+    assert snes_matches(monkeypatch, DONKEY_KONG_COUNTRY_BOXARTS, roms) == {}
 
 
 def test_matches_claimed_title_is_not_fuzzy_matched(monkeypatch):
