@@ -143,7 +143,7 @@ def test_list_libretro_layout_host(monkeypatch):
 
     mapping = run(main.list_libretro_layout_host(main.LIBRETRO_HOST, GBA, "Named_Boxarts"))
 
-    assert mapping == {"Advance Wars": f"{LIBRETRO_BOXARTS}Advance%20Wars%20%28USA%29.png"}
+    assert mapping == {"Advance Wars (USA)": f"{LIBRETRO_BOXARTS}Advance%20Wars%20%28USA%29.png"}
 
 
 def test_list_libretro_layout_host_failure_is_not_cached(monkeypatch):
@@ -161,7 +161,7 @@ def test_list_github(monkeypatch):
 
     mapping = run(main.list_github(GBA, "Named_Boxarts"))
 
-    assert mapping == {"Advance Wars": f"{GITHUB_BOXARTS}Advance%20Wars%20%28USA%29.png"}
+    assert mapping == {"Advance Wars (USA)": f"{GITHUB_BOXARTS}Advance%20Wars%20%28USA%29.png"}
     assert all("Authorization" not in call["headers"] for call in upstream.calls)
 
 
@@ -204,7 +204,7 @@ def test_get_game_mapping_prefers_custom_host(monkeypatch):
 
     mapping = run(main.get_game_mapping(GBA, "Named_Boxarts"))
 
-    assert mapping["Advance Wars"].startswith(mirror_boxarts)
+    assert mapping["Advance Wars (USA)"].startswith(mirror_boxarts)
     assert [call["url"] for call in upstream.calls] == [mirror_boxarts]
 
 
@@ -217,7 +217,7 @@ def test_get_game_mapping_prefers_libretro_over_github(monkeypatch):
 
     mapping = run(main.get_game_mapping(GBA, "Named_Boxarts"))
 
-    assert mapping["Advance Wars"].startswith(LIBRETRO_BOXARTS)
+    assert mapping["Advance Wars (USA)"].startswith(LIBRETRO_BOXARTS)
 
 
 def test_get_game_mapping_falls_back_to_github(monkeypatch):
@@ -227,20 +227,20 @@ def test_get_game_mapping_falls_back_to_github(monkeypatch):
 
     mapping = run(main.get_game_mapping(GBA, "Named_Boxarts"))
 
-    assert mapping["Advance Wars"].startswith(GITHUB_BOXARTS)
+    assert mapping["Advance Wars (USA)"].startswith(GITHUB_BOXARTS)
 
 
 def test_get_game_mapping_returns_to_libretro_when_it_recovers(monkeypatch):
     responses = github_responses("Advance Wars (USA).png")
     use_upstream(monkeypatch, responses)
-    assert run(main.get_game_mapping(GBA, "Named_Boxarts"))["Advance Wars"].startswith(
+    assert run(main.get_game_mapping(GBA, "Named_Boxarts"))["Advance Wars (USA)"].startswith(
         GITHUB_BOXARTS
     )
 
     responses[LIBRETRO_BOXARTS] = FakeResponse(
         text=directory_listing("Advance Wars (USA).png")
     )
-    assert run(main.get_game_mapping(GBA, "Named_Boxarts"))["Advance Wars"].startswith(
+    assert run(main.get_game_mapping(GBA, "Named_Boxarts"))["Advance Wars (USA)"].startswith(
         LIBRETRO_BOXARTS
     )
 
@@ -292,3 +292,181 @@ def test_matches_endpoint_unknown_console():
 
     assert response.status_code == 200
     assert response.json()["stats"] == {"total_games": 0, "total_matches": 0}
+
+
+SNES = "Nintendo - Super Nintendo Entertainment System"
+SNES_BOXARTS = (
+    "https://thumbnails.libretro.com/"
+    "Nintendo%20-%20Super%20Nintendo%20Entertainment%20System/Named_Boxarts/"
+)
+FINAL_FANTASY_II_BOXARTS = (
+    "Final Fantasy II (USA) (Rev 1).png",
+    "Final Fantasy II (USA).png",
+    "Final Fantasy II (USA, Europe) (Rev 1) (Virtual Console).png",
+)
+DONKEY_KONG_COUNTRY_BOXARTS = (
+    "Donkey Kong Country (Europe) (En,Fr,De) (Rev 1).png",
+    "Donkey Kong Country (Europe) (En,Fr,De).png",
+    "Donkey Kong Country (USA) (Rev 1).png",
+    "Donkey Kong Country (USA) (Rev 2).png",
+    "Donkey Kong Country (USA).png",
+    "Donkey Kong Country (USA, Europe) (Rev 2) (Virtual Console, Classic Mini, Switch Online).png",
+    "Donkey Kong Country - Competition Cartridge (USA).png",
+    "Donkey Kong Country 2 - Diddy's Kong Quest (Europe) (En,Fr) (Rev 1) (Virtual Console).png",
+    "Donkey Kong Country 2 - Diddy's Kong Quest (Europe) (En,Fr) (Rev 1).png",
+    "Donkey Kong Country 2 - Diddy's Kong Quest (Germany) (En,De) (Rev 1) (Virtual Console).png",
+    "Donkey Kong Country 2 - Diddy's Kong Quest (Germany) (En,De) (Rev 1).png",
+    "Donkey Kong Country 2 - Diddy's Kong Quest (Germany) (En,De).png",
+    "Donkey Kong Country 2 - Diddy's Kong Quest (USA) (En,Fr) (Rev 1) (Virtual Console).png",
+    "Donkey Kong Country 2 - Diddy's Kong Quest (USA) (En,Fr) (Rev 1).png",
+    "Donkey Kong Country 2 - Diddy's Kong Quest (USA) (En,Fr).png",
+    "Donkey Kong Country 2 - Diddy's Kong Quest (USA, Europe) (En,Fr) (Rev 1) (Switch Online).png",
+    "Donkey Kong Country 3 - Dixie Kong's Double Trouble! (Europe) (En,Fr,De).png",
+    "Donkey Kong Country 3 - Dixie Kong's Double Trouble! (USA) (En,Fr).png",
+)
+
+
+def snes_matches(monkeypatch, boxarts, roms):
+    """
+    Match roms against a libretro SNES boxart listing.
+    """
+    use_upstream(monkeypatch, {SNES_BOXARTS: FakeResponse(text=directory_listing(*boxarts))})
+
+    matches, _ = run(main.process_game_list("SFC", "\n".join(roms).encode(), "boxart"))
+
+    return {
+        rom: requests.utils.unquote(url.removeprefix(SNES_BOXARTS))
+        for rom, url in matches.items()
+    }
+
+
+def test_thumbnail_name():
+    assert main.thumbnail_name("Final Fantasy II (USA).sfc") == "Final Fantasy II (USA)"
+    assert main.thumbnail_name("Sonic & Knuckles (USA).md") == "Sonic _ Knuckles (USA)"
+    assert main.thumbnail_name('a*b/c:d`e"f<g>h?i\\j|k.zip') == "a_b_c_d_e_f_g_h_i_j_k"
+
+
+def test_short_thumbnail_name():
+    assert main.short_thumbnail_name("Final Fantasy II (USA) (Rev 1).sfc") == "Final Fantasy II"
+    assert main.short_thumbnail_name("Sonic & Knuckles (USA).md") == "Sonic _ Knuckles"
+    assert main.short_thumbnail_name("Final Fantasy II.sfc") is None
+    assert main.short_thumbnail_name("(Prototype) Game.sfc") is None
+
+
+def test_game_tags():
+    assert main.game_tags("Game (USA, Europe) (En,Fr) (Rev 1) [!]") == {
+        "usa",
+        "europe",
+        "en",
+        "fr",
+        "rev 1",
+        "!",
+    }
+    assert main.game_tags("Game") == set()
+
+
+def test_best_variant_prefers_matching_tags():
+    candidates = [name.removesuffix(".png") for name in FINAL_FANTASY_II_BOXARTS]
+
+    assert main.best_variant("Final Fantasy II (USA) (Rev A).sfc", candidates) == (
+        "Final Fantasy II (USA)"
+    )
+    assert main.best_variant("Final Fantasy II (U).sfc", candidates) == (
+        "Final Fantasy II (USA)"
+    )
+
+
+def test_best_variant_prefers_region_over_revision():
+    candidates = [
+        name.removesuffix(".png")
+        for name in DONKEY_KONG_COUNTRY_BOXARTS
+        if main.scrub_game_name(name) == "Donkey Kong Country"
+    ]
+
+    assert main.best_variant("Donkey Kong Country (USA) (Rev A).sfc", candidates) == (
+        "Donkey Kong Country (USA)"
+    )
+    assert main.best_variant("Donkey Kong Country (Europe).sfc", candidates) == (
+        "Donkey Kong Country (Europe) (En,Fr,De)"
+    )
+
+
+def test_best_variant_tie_is_alphabetical():
+    assert main.best_variant("Game.zip", ["Game (B)", "Game (A)"]) == "Game (A)"
+    assert main.best_variant("Game.zip", ["Game (A)", "Game (B)"]) == "Game (A)"
+
+
+def test_matches_exact_thumbnail_over_other_variants(monkeypatch):
+    matches = snes_matches(
+        monkeypatch, FINAL_FANTASY_II_BOXARTS, ["Final Fantasy II (USA).sfc"]
+    )
+
+    assert matches == {"Final Fantasy II (USA).sfc": "Final Fantasy II (USA).png"}
+
+
+def test_matches_exact_thumbnails_for_donkey_kong_country(monkeypatch):
+    roms = [
+        "Donkey Kong Country 2 - Diddy's Kong Quest (USA) (En,Fr) (Rev 1).sfc",
+        "Donkey Kong Country 3 - Dixie Kong's Double Trouble! (USA) (En,Fr).sfc",
+        "Donkey Kong Country (USA) (Rev 2).sfc",
+    ]
+
+    matches = snes_matches(monkeypatch, DONKEY_KONG_COUNTRY_BOXARTS, roms)
+
+    assert matches == {rom: rom.replace(".sfc", ".png") for rom in roms}
+
+
+def test_matches_each_variant_of_a_title(monkeypatch):
+    roms = ["Final Fantasy II (USA).sfc", "Final Fantasy II (USA) (Rev 1).sfc"]
+
+    matches = snes_matches(monkeypatch, FINAL_FANTASY_II_BOXARTS, roms)
+
+    assert matches == {rom: rom.replace(".sfc", ".png") for rom in roms}
+
+
+def test_matches_sanitized_thumbnail_name(monkeypatch):
+    matches = snes_matches(
+        monkeypatch,
+        ["Sonic _ Knuckles (USA).png", "Sonic _ Knuckles (Europe).png"],
+        ["Sonic & Knuckles (USA).sfc"],
+    )
+
+    assert matches == {"Sonic & Knuckles (USA).sfc": "Sonic _ Knuckles (USA).png"}
+
+
+def test_matches_short_thumbnail_name_before_variants(monkeypatch):
+    matches = snes_matches(
+        monkeypatch,
+        ["Final Fantasy II.png", "Final Fantasy II (USA).png"],
+        ["Final Fantasy II (USA) (Rev A).sfc"],
+    )
+
+    assert matches == {"Final Fantasy II (USA) (Rev A).sfc": "Final Fantasy II.png"}
+
+
+def test_matches_closest_variant_of_title(monkeypatch):
+    matches = snes_matches(
+        monkeypatch, DONKEY_KONG_COUNTRY_BOXARTS, ["Donkey Kong Country (USA) (Rev A).sfc"]
+    )
+
+    assert matches == {
+        "Donkey Kong Country (USA) (Rev A).sfc": "Donkey Kong Country (USA).png"
+    }
+
+
+def test_matches_fuzzy_title_picks_closest_variant(monkeypatch):
+    matches = snes_matches(
+        monkeypatch, FINAL_FANTASY_II_BOXARTS, ["Final Fantasy 2 (USA).sfc"]
+    )
+
+    assert matches == {"Final Fantasy 2 (USA).sfc": "Final Fantasy II (USA).png"}
+
+
+def test_matches_claimed_title_is_not_fuzzy_matched(monkeypatch):
+    matches = snes_matches(
+        monkeypatch,
+        ["Mega Man X (USA).png"],
+        ["Mega Man X (USA).sfc", "Mega Man X9 (USA).sfc"],
+    )
+
+    assert matches == {"Mega Man X (USA).sfc": "Mega Man X (USA).png"}
