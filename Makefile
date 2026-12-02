@@ -10,6 +10,9 @@ run:
 dev:
 	poetry run fastapi dev main.py
 
+test:
+	poetry run pytest
+
 build:
 	BUILDKIT_HOST="docker-container://buildkit" railpack build --name savant/libretro-image-matching-server:latest --progress plain .
 
