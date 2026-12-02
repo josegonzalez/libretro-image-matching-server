@@ -39,7 +39,8 @@ LIBRETRO_HOST = "https://thumbnails.libretro.com"
 GITHUB_API_URL = "https://api.github.com"
 GITHUB_RAW_URL = "https://raw.githubusercontent.com"
 GITHUB_ORG = "libretro-thumbnails"
-GITHUB_BRANCH = "master"
+# the default branch of each repository, as some use "master" and others "main"
+GITHUB_BRANCH = "HEAD"
 
 IMAGE_FOLDERS = {
     "boxart": "Named_Boxarts",
@@ -392,19 +393,16 @@ class ThumbnailSourceError(Exception):
 
 def thumbnail_hosts() -> list[str]:
     """
-    Get the libretro-layout hosts to try, in order.
+    Get the hosts from the comma-separated THUMBNAIL_HOSTS environment variable.
 
-    Hosts from the comma-separated THUMBNAIL_HOSTS environment variable are tried
-    first, followed by the official libretro thumbnails server.
+    These hosts use the libretro thumbnails layout and are tried, in order,
+    before any other source.
     """
     hosts = []
     for host in os.environ.get("THUMBNAIL_HOSTS", "").split(","):
         host = host.strip().rstrip("/")
         if host and host not in hosts:
             hosts.append(host)
-
-    if LIBRETRO_HOST not in hosts:
-        hosts.append(LIBRETRO_HOST)
 
     return hosts
 
@@ -464,6 +462,11 @@ def github_get(url: str) -> dict:
         headers["Authorization"] = f"Bearer {token}"
 
     response = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS)
+    if response.status_code == 403 and not token:
+        logger.warning(
+            "github api request refused, set GITHUB_TOKEN to raise the rate limit",
+            extra={"url": url},
+        )
     if response.status_code != 200:
         raise ThumbnailSourceError(f"{url} returned status code {response.status_code}")
 
@@ -516,21 +519,35 @@ def list_github(system: str, image_folder: str) -> dict[str, str]:
     return game_mapping
 
 
+async def list_libretro_layout(
+    host: str, system: str, image_folder: str
+) -> typing.Optional[dict[str, str]]:
+    """
+    List the images from a libretro-layout host, or None when it is unavailable.
+    """
+    try:
+        return dict(await list_libretro_layout_host(host, system, image_folder))
+    except (ThumbnailSourceError, requests.RequestException) as e:
+        logger.warning(
+            "thumbnail host unavailable",
+            extra={"host": host, "system": system, "error": str(e)},
+        )
+
+    return None
+
+
 async def get_game_mapping(system: str, image_folder: str) -> dict[str, str]:
     """
     Get the images for a system from the first thumbnail source that lists any.
 
-    Sources are tried in order: THUMBNAIL_HOSTS, the libretro thumbnails server,
-    then the libretro-thumbnails github repositories.
+    Sources are tried in order: THUMBNAIL_HOSTS, the libretro-thumbnails github
+    repositories, then the libretro thumbnails server.
     """
-    for host in thumbnail_hosts():
-        try:
-            return dict(await list_libretro_layout_host(host, system, image_folder))
-        except (ThumbnailSourceError, requests.RequestException) as e:
-            logger.warning(
-                "thumbnail host unavailable",
-                extra={"host": host, "system": system, "error": str(e)},
-            )
+    hosts = thumbnail_hosts()
+    for host in hosts:
+        mapping = await list_libretro_layout(host, system, image_folder)
+        if mapping:
+            return mapping
 
     try:
         return dict(await list_github(system, image_folder))
@@ -539,6 +556,11 @@ async def get_game_mapping(system: str, image_folder: str) -> dict[str, str]:
             "github thumbnails unavailable",
             extra={"system": system, "error": str(e)},
         )
+
+    if LIBRETRO_HOST not in hosts:
+        mapping = await list_libretro_layout(LIBRETRO_HOST, system, image_folder)
+        if mapping:
+            return mapping
 
     return {}
 

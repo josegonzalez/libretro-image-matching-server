@@ -19,7 +19,7 @@ LIBRETRO_BOXARTS = (
 )
 GITHUB_BOXARTS = (
     "https://raw.githubusercontent.com/libretro-thumbnails/"
-    "Nintendo_-_Game_Boy_Advance/master/Named_Boxarts/"
+    "Nintendo_-_Game_Boy_Advance/HEAD/Named_Boxarts/"
 )
 GITHUB_REPO_API = (
     "https://api.github.com/repos/libretro-thumbnails/Nintendo_-_Game_Boy_Advance"
@@ -68,7 +68,7 @@ class FakeUpstream:
 
 def github_responses(*filenames, folder="Named_Boxarts"):
     return {
-        f"{GITHUB_REPO_API}/git/trees/master": FakeResponse(
+        f"{GITHUB_REPO_API}/git/trees/HEAD": FakeResponse(
             json_data={
                 "tree": [
                     {"path": "README.md", "type": "blob", "sha": "readme"},
@@ -169,7 +169,7 @@ def test_github_repo_name():
 
 
 def test_thumbnail_hosts_default():
-    assert main.thumbnail_hosts() == ["https://thumbnails.libretro.com"]
+    assert main.thumbnail_hosts() == []
 
 
 def test_thumbnail_hosts_custom(monkeypatch):
@@ -260,41 +260,63 @@ def test_get_game_mapping_prefers_custom_host(monkeypatch):
     assert [call["url"] for call in upstream.calls] == [mirror_boxarts]
 
 
-def test_get_game_mapping_prefers_libretro_over_github(monkeypatch):
+def test_get_game_mapping_prefers_github_over_libretro(monkeypatch):
     responses = github_responses("Advance Wars (USA).png")
     responses[LIBRETRO_BOXARTS] = FakeResponse(
         text=directory_listing("Advance Wars (USA).png")
     )
-    use_upstream(monkeypatch, responses)
+    upstream = use_upstream(monkeypatch, responses)
+
+    mapping = run(main.get_game_mapping(GBA, "Named_Boxarts"))
+
+    assert mapping["Advance Wars (USA)"].startswith(GITHUB_BOXARTS)
+    assert LIBRETRO_BOXARTS not in [call["url"] for call in upstream.calls]
+
+
+def test_get_game_mapping_falls_back_to_libretro(monkeypatch):
+    use_upstream(
+        monkeypatch,
+        {LIBRETRO_BOXARTS: FakeResponse(text=directory_listing("Advance Wars (USA).png"))},
+    )
 
     mapping = run(main.get_game_mapping(GBA, "Named_Boxarts"))
 
     assert mapping["Advance Wars (USA)"].startswith(LIBRETRO_BOXARTS)
 
 
-def test_get_game_mapping_falls_back_to_github(monkeypatch):
-    responses = github_responses("Advance Wars (USA).png")
-    responses[LIBRETRO_BOXARTS] = requests.ConnectionError("down")
+def test_get_game_mapping_returns_to_github_when_it_recovers(monkeypatch):
+    responses = {
+        LIBRETRO_BOXARTS: FakeResponse(text=directory_listing("Advance Wars (USA).png"))
+    }
     use_upstream(monkeypatch, responses)
+    assert run(main.get_game_mapping(GBA, "Named_Boxarts"))["Advance Wars (USA)"].startswith(
+        LIBRETRO_BOXARTS
+    )
 
-    mapping = run(main.get_game_mapping(GBA, "Named_Boxarts"))
-
-    assert mapping["Advance Wars (USA)"].startswith(GITHUB_BOXARTS)
-
-
-def test_get_game_mapping_returns_to_libretro_when_it_recovers(monkeypatch):
-    responses = github_responses("Advance Wars (USA).png")
-    use_upstream(monkeypatch, responses)
+    responses.update(github_responses("Advance Wars (USA).png"))
     assert run(main.get_game_mapping(GBA, "Named_Boxarts"))["Advance Wars (USA)"].startswith(
         GITHUB_BOXARTS
     )
 
-    responses[LIBRETRO_BOXARTS] = FakeResponse(
-        text=directory_listing("Advance Wars (USA).png")
+
+def test_get_game_mapping_tries_listed_libretro_host_once(monkeypatch):
+    monkeypatch.setenv("THUMBNAIL_HOSTS", main.LIBRETRO_HOST)
+    upstream = use_upstream(monkeypatch, {})
+
+    assert run(main.get_game_mapping(GBA, "Named_Boxarts")) == {}
+    assert [call["url"] for call in upstream.calls].count(LIBRETRO_BOXARTS) == 1
+
+
+def test_github_rate_limit_warns_about_token(monkeypatch, caplog):
+    use_upstream(
+        monkeypatch,
+        {f"{GITHUB_REPO_API}/git/trees/HEAD": FakeResponse(status_code=403)},
     )
-    assert run(main.get_game_mapping(GBA, "Named_Boxarts"))["Advance Wars (USA)"].startswith(
-        LIBRETRO_BOXARTS
-    )
+
+    with pytest.raises(main.ThumbnailSourceError):
+        run(main.list_github(GBA, "Named_Boxarts"))
+
+    assert "GITHUB_TOKEN" in caplog.text
 
 
 def test_get_game_mapping_all_sources_down(monkeypatch):
