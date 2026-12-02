@@ -818,3 +818,88 @@ def test_matches_extension_system_before_other_systems(monkeypatch):
         ),
         "Shikinjou (Japan).gg": "Sega - Game Gear/Shikinjou (Japan) (En)",
     }
+
+
+FBNEO_DAT = '''clrmamepro (
+	name "FBNeo - Arcade Games"
+)
+
+game (
+	name "'88 Games"
+	releaseyear "1988"
+	rom ( name 88games.zip size 758474 crc C1544E79 )
+)
+
+game (
+	name "64th. Street: A Detective Story (World)"
+	rom ( name 64street.zip size 1 crc 00000000 )
+)
+
+game (
+	name "Sengoku 2 / Sengoku Denshou 2"
+	rom ( name sengoku2.zip size 1 crc 00000000 )
+)
+'''
+
+
+def test_parse_dat():
+    assert main.parse_dat(FBNEO_DAT) == {
+        "88games": "'88 Games",
+        "64street": "64th. Street: A Detective Story (World)",
+        "sengoku2": "Sengoku 2 / Sengoku Denshou 2",
+    }
+
+
+def test_list_fbneo_dat(monkeypatch):
+    use_upstream(monkeypatch, {main.FBNEO_DAT_URL: FakeResponse(text=FBNEO_DAT)})
+
+    assert run(main.list_fbneo_dat())["88games"] == "'88 Games"
+
+
+def test_get_dat_titles_failure_is_not_cached(monkeypatch):
+    upstream = use_upstream(monkeypatch, {})
+
+    assert run(main.get_dat_titles()) == {}
+    assert run(main.get_dat_titles()) == {}
+    assert len(upstream.calls) == 2
+
+
+def test_is_short_name():
+    assert main.is_short_name("sf2.zip")
+    assert main.is_short_name("sengoku2.zip")
+    assert not main.is_short_name("Metal Slug (NGM-2010).zip")
+    assert not main.is_short_name("Street Fighter II.zip")
+
+
+def test_matches_arcade_short_names_through_dat(monkeypatch):
+    use_upstream(monkeypatch, {main.FBNEO_DAT_URL: FakeResponse(text=FBNEO_DAT)})
+    listings = {
+        "FBNeo - Arcade Games": [
+            "'88 Games",
+            "64th. Street - A Detective Story (World)",
+            "Sengoku (NGH-017)(US)",
+            "Metal Slug - Super Vehicle-001",
+        ]
+    }
+    roms = [
+        "88games.zip",
+        "64street.zip",
+        "sengoku2.zip",
+        "notindat.zip",
+        "Metal Slug - Super Vehicle-001 (NGM-2010).zip",
+    ]
+
+    async def fake_mapping(system, image_folder):
+        return {name: f"{system}/{name}" for name in listings.get(system, [])}
+
+    monkeypatch.setattr(main, "get_game_mapping", fake_mapping)
+    matches, games = run(main.process_game_list("FBN", "\n".join(roms).encode(), "boxart"))
+
+    assert matches == {
+        "88games.zip": "FBNeo - Arcade Games/'88 Games",
+        "64street.zip": "FBNeo - Arcade Games/64th. Street - A Detective Story (World)",
+        "Metal Slug - Super Vehicle-001 (NGM-2010).zip": (
+            "FBNeo - Arcade Games/Metal Slug - Super Vehicle-001"
+        ),
+    }
+    assert games == roms
