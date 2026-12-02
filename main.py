@@ -110,6 +110,9 @@ common_renames = {
     "Megaman": "Mega Man",
 }
 
+# characters RetroArch replaces with an underscore in thumbnail filenames
+THUMBNAIL_SANITIZED_CHARS = re.compile(r'[&*/:`"<>?\\|]')
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -194,6 +197,72 @@ def scrub_game_name(game_name: str) -> str:
     return game_name.strip()
 
 
+def thumbnail_stem(filename: str) -> str:
+    """
+    Get the thumbnail name for an image filename.
+    """
+    return filename.removesuffix(".png")
+
+
+def thumbnail_name(game_name: str) -> str:
+    """
+    Get the thumbnail name RetroArch looks up for a rom filename.
+
+    The extension is removed and characters that are not allowed in thumbnail
+    filenames are replaced with an underscore.
+    """
+    return THUMBNAIL_SANITIZED_CHARS.sub("_", re.sub(r"\.\w+$", "", game_name))
+
+
+def short_thumbnail_name(game_name: str) -> typing.Optional[str]:
+    """
+    Get the title-only thumbnail name RetroArch looks up for a rom filename.
+
+    The name is cut at the first parenthesis. Returns None when the rom has no
+    parenthesis, as the short name would be the same as the full name.
+    """
+    name = thumbnail_name(game_name)
+    index = name.find(" (")
+    if index <= 0:
+        return None
+
+    return name[:index]
+
+
+def game_tags(name: str) -> set[str]:
+    """
+    Get the lowercased tags inside of the parenthesis and brackets of a name.
+    """
+    tags = set()
+    for group in re.findall(r"\(([^)]*)\)|\[([^\]]*)\]", name):
+        for tag in "".join(group).split(","):
+            tag = tag.strip().lower()
+            if tag:
+                tags.add(tag)
+
+    return tags
+
+
+def best_variant(game_name: str, candidates: list[str]) -> str:
+    """
+    Pick the thumbnail whose tags best match the tags of a rom.
+
+    Candidates sharing the most tags with the rom win, then those with the
+    fewest tags the rom does not have. Ties are broken by the similarity of the
+    full names, then alphabetically.
+    """
+    name = thumbnail_name(game_name)
+    tags = game_tags(name)
+
+    def score(candidate: str) -> tuple[int, int, int]:
+        candidate_tags = game_tags(candidate)
+        shared = len(tags & candidate_tags)
+        extra = len(candidate_tags - tags)
+        return shared, -extra, fuzz.ratio(name, candidate)
+
+    return max(sorted(candidates), key=score)
+
+
 class ThumbnailSourceError(Exception):
     """
     Raised when a thumbnail source cannot list images.
@@ -241,7 +310,7 @@ def list_libretro_layout_host(host: str, system: str, image_folder: str) -> dict
     """
     List the images for a system from a host with the libretro thumbnails layout.
 
-    Returns a mapping of scrubbed game name to image url.
+    Returns a mapping of thumbnail name to image url.
     """
     base_url = f"{host}/{quote_path(system)}/{quote_path(image_folder)}/"
     logger.info("listing images from host", extra={"base_url": base_url})
@@ -259,7 +328,7 @@ def list_libretro_layout_host(host: str, system: str, image_folder: str) -> dict
         if not filename.endswith(".png"):
             continue
 
-        game_mapping[scrub_game_name(filename)] = f"{base_url}{quote_path(filename)}"
+        game_mapping[thumbnail_stem(filename)] = f"{base_url}{quote_path(filename)}"
 
     if not game_mapping:
         raise ThumbnailSourceError(f"{base_url} did not list any images")
@@ -288,9 +357,9 @@ def list_github(system: str, image_folder: str) -> dict[str, str]:
     """
     List the images for a system from the libretro-thumbnails github repositories.
 
-    Returns a mapping of scrubbed game name to image url.
+    Returns a mapping of thumbnail name to image url.
     """
-    repo = github_repo_name(system)
+    repo =github_repo_name(system)
     repo_url = f"{GITHUB_API_URL}/repos/{GITHUB_ORG}/{quote_path(repo)}"
     logger.info("listing images from github", extra={"repo": repo})
 
@@ -318,7 +387,7 @@ def list_github(system: str, image_folder: str) -> dict[str, str]:
         f"{quote_path(image_folder)}/"
     )
     game_mapping = {
-        scrub_game_name(entry["path"]): f"{base_url}{quote_path(entry['path'])}"
+        thumbnail_stem(entry["path"]): f"{base_url}{quote_path(entry['path'])}"
         for entry in folder.get("tree", [])
         if entry.get("type") == "blob" and entry.get("path", "").endswith(".png")
     }
@@ -391,26 +460,43 @@ async def process_game_list(
         fuzz.partial_token_sort_ratio,
     ]
 
-    exact_matches = []
-    all_games = games.copy()
+    titles: dict[str, list[str]] = {}
+    for name in game_mapping:
+        titles.setdefault(scrub_game_name(name), []).append(name)
+
+    # match the thumbnail names RetroArch looks up, then the closest variant of
+    # the same title. titles matched here are left out of fuzzy matching.
+    claimed_titles = set()
+    unmatched_games = []
     for game in games:
+        name = thumbnail_name(game)
+        short_name = short_thumbnail_name(game)
         scrubbed_game = scrub_game_name(game)
-        exact_match = game_mapping.get(scrubbed_game, None)
-        if exact_match:
-            matches[game] = exact_match
-            del game_mapping[scrubbed_game]
-            exact_matches.append(game)
+        if name in game_mapping:
+            match = name
+        elif short_name in game_mapping:
+            match = short_name
+        elif scrubbed_game in titles:
+            match = best_variant(game, titles[scrubbed_game])
+        else:
+            unmatched_games.append(game)
+            continue
 
-    for exact_match in exact_matches:
-        games.remove(exact_match)
+        matches[game] = game_mapping[match]
+        claimed_titles.add(scrub_game_name(match))
 
-    game_names = list(game_mapping.keys())
+    all_games = games.copy()
+    games = unmatched_games
+
+    game_names = [title for title in titles if title not in claimed_titles]
     for game in games:
         scrubbed_game = scrub_game_name(game)
 
         best_match = None
         for fuzzer in fuzzers:
             best_match = process.extractOne(scrubbed_game, game_names, scorer=fuzzer)
+            if not best_match:
+                break
 
             if best_match[1] < MIN_MATCH_SCORE:
                 logger.warning(
@@ -448,6 +534,6 @@ async def process_game_list(
             )
             continue
 
-        matches[game] = game_mapping[best_match[0]]
+        matches[game] = game_mapping[best_variant(game, titles[best_match[0]])]
 
     return matches, all_games
