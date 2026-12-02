@@ -86,6 +86,27 @@ def github_responses(*filenames, folder="Named_Boxarts"):
     }
 
 
+def image(path):
+    return {"path": path, "type": "blob", "mode": "100644", "sha": f"sha of {path}"}
+
+
+def symlink(path, target):
+    return {
+        "path": path,
+        "type": "blob",
+        "mode": main.GIT_SYMLINK_MODE,
+        "sha": main.git_blob_sha(target),
+    }
+
+
+def github_tree_responses(*entries):
+    responses = github_responses()
+    responses[f"{GITHUB_REPO_API}/git/trees/folder-sha"] = FakeResponse(
+        json_data={"truncated": False, "tree": list(entries)}
+    )
+    return responses
+
+
 @pytest.fixture(autouse=True)
 def fresh_cache(monkeypatch):
     FastAPICache.init(InMemoryBackend())
@@ -244,6 +265,64 @@ def test_list_github_is_cached(monkeypatch):
     assert len(upstream.calls) == 2
 
 
+def test_git_blob_sha():
+    # the sha of the "Mega Man X (USA) (Rev 1).png" symlink in the super
+    # nintendo repository, which points to "Mega Man X (USA).png"
+    assert (
+        main.git_blob_sha("Mega Man X (USA).png")
+        == "1872585ccb97b05fa5fcf998d1c096f2c40923a9"
+    )
+
+
+def test_list_github_follows_symlinks(monkeypatch):
+    use_upstream(
+        monkeypatch,
+        github_tree_responses(
+            image("Advance Wars (USA).png"),
+            symlink("Advance Wars (USA) (Rev 1).png", "Advance Wars (USA).png"),
+        ),
+    )
+
+    mapping = run(main.list_github(GBA, "Named_Boxarts"))
+
+    target = f"{GITHUB_BOXARTS}Advance%20Wars%20%28USA%29.png"
+    assert mapping == {
+        "Advance Wars (USA)": target,
+        "Advance Wars (USA) (Rev 1)": target,
+    }
+
+
+def test_list_github_follows_symlink_chains(monkeypatch):
+    use_upstream(
+        monkeypatch,
+        github_tree_responses(
+            image("Golden Sun (USA).png"),
+            symlink("Golden Sun (Europe).png", "Golden Sun (USA).png"),
+            symlink("Golden Sun (World).png", "Golden Sun (Europe).png"),
+        ),
+    )
+
+    mapping = run(main.list_github(GBA, "Named_Boxarts"))
+
+    assert mapping["Golden Sun (World)"] == f"{GITHUB_BOXARTS}Golden%20Sun%20%28USA%29.png"
+
+
+def test_list_github_skips_unresolved_symlinks(monkeypatch):
+    use_upstream(
+        monkeypatch,
+        github_tree_responses(
+            image("Advance Wars (USA).png"),
+            symlink("Elsewhere (USA).png", "../Named_Snaps/Elsewhere (USA).png"),
+            symlink("Loop A (USA).png", "Loop B (USA).png"),
+            symlink("Loop B (USA).png", "Loop A (USA).png"),
+        ),
+    )
+
+    mapping = run(main.list_github(GBA, "Named_Boxarts"))
+
+    assert list(mapping) == ["Advance Wars (USA)"]
+
+
 def test_get_game_mapping_prefers_custom_host(monkeypatch):
     monkeypatch.setenv("THUMBNAIL_HOSTS", "https://mirror.example.com")
     mirror_boxarts = LIBRETRO_BOXARTS.replace(
@@ -344,6 +423,27 @@ def test_matches_endpoint_text(monkeypatch):
         f"Advance Wars (USA).gba\t{GITHUB_BOXARTS}Advance%20Wars%20%28USA%29.png",
         f"Golden Sun (USA).gba\t{GITHUB_BOXARTS}Golden%20Sun%20%28USA%2C%20Europe%29.png",
     ]
+
+
+def test_matches_endpoint_symlinked_thumbnail(monkeypatch):
+    use_upstream(
+        monkeypatch,
+        github_tree_responses(
+            image("Advance Wars (USA).png"),
+            symlink("Advance Wars (USA) (Rev 1).png", "Advance Wars (USA).png"),
+        ),
+    )
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/matches/GBA/boxart",
+            headers={"Content-Type": "text/plain"},
+            content="Advance Wars (USA) (Rev 1).gba\n",
+        )
+
+    assert response.text == (
+        f"Advance Wars (USA) (Rev 1).gba\t{GITHUB_BOXARTS}Advance%20Wars%20%28USA%29.png"
+    )
 
 
 def test_matches_endpoint_no_sources(monkeypatch):

@@ -8,6 +8,7 @@ The console is sent in the url of the request.
 The response is a json object with the console and the list of matches.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -41,6 +42,9 @@ GITHUB_RAW_URL = "https://raw.githubusercontent.com"
 GITHUB_ORG = "libretro-thumbnails"
 # the default branch of each repository, as some use "master" and others "main"
 GITHUB_BRANCH = "HEAD"
+# the git tree mode of a symlink. raw.githubusercontent.com serves a symlink's
+# contents, which is only the name of the file it points to.
+GIT_SYMLINK_MODE = "120000"
 
 IMAGE_FOLDERS = {
     "boxart": "Named_Boxarts",
@@ -560,6 +564,47 @@ def github_get(url: str) -> dict:
     return response.json()
 
 
+def git_blob_sha(content: str) -> str:
+    """
+    Get the sha git gives a blob with the given content.
+    """
+    data = content.encode("utf-8")
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def resolve_symlinks(entries: list[dict]) -> dict[str, str]:
+    """
+    Get the file each png in a github tree listing points to.
+
+    Regular files point to themselves. A symlink's blob holds the path it
+    points to, so a symlink to another file in the same folder has the same sha
+    as a blob holding that file's name, and can be followed from the listing
+    alone. Symlinks that point anywhere else, or that loop, are left out.
+    """
+    names_by_sha = {git_blob_sha(entry["path"]): entry["path"] for entry in entries}
+    symlinks = {
+        entry["path"]: entry.get("sha")
+        for entry in entries
+        if entry.get("mode") == GIT_SYMLINK_MODE
+    }
+
+    targets = {}
+    for entry in entries:
+        path = entry["path"]
+        seen = set()
+        while path in symlinks and path not in seen:
+            seen.add(path)
+            path = names_by_sha.get(symlinks[path])
+
+        if path is None or path in symlinks:
+            logger.warning("skipping unresolved symlink", extra={"path": entry["path"]})
+            continue
+
+        targets[entry["path"]] = path
+
+    return targets
+
+
 @cache(expire=CACHE_EXPIRE_SECONDS)
 def list_github(system: str, image_folder: str) -> dict[str, str]:
     """
@@ -594,10 +639,14 @@ def list_github(system: str, image_folder: str) -> dict[str, str]:
         f"{GITHUB_RAW_URL}/{GITHUB_ORG}/{quote_path(repo)}/{GITHUB_BRANCH}/"
         f"{quote_path(image_folder)}/"
     )
-    game_mapping = {
-        thumbnail_stem(entry["path"]): f"{base_url}{quote_path(entry['path'])}"
+    entries = [
+        entry
         for entry in folder.get("tree", [])
         if entry.get("type") == "blob" and entry.get("path", "").endswith(".png")
+    ]
+    game_mapping = {
+        thumbnail_stem(path): f"{base_url}{quote_path(target)}"
+        for path, target in resolve_symlinks(entries).items()
     }
 
     if not game_mapping:
