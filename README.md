@@ -41,6 +41,25 @@ uvicorn main:app --reload
 
 The server will start on `http://localhost:8000` by default.
 
+### Thumbnail sources
+
+Image listings are fetched from the first source that returns any images for the requested console and image type, in the following order:
+
+1. Each host in the comma-separated `THUMBNAIL_HOSTS` environment variable, if set. A host must use the same layout as the official server (`<host>/<System Name>/<Named_Boxarts|Named_Snaps|Named_Titles>/<file>.png`) and serve a directory listing for each folder.
+2. The official [Libretro Thumbnails Server](https://thumbnails.libretro.com/).
+3. The [`libretro-thumbnails`](https://github.com/libretro-thumbnails) GitHub repositories, with images served from `raw.githubusercontent.com`.
+
+Successful listings are cached for a day. Failed listings are not cached, so a source that comes back online is used again on the next request.
+
+The GitHub API allows 60 unauthenticated requests per hour. Set the `GITHUB_TOKEN` environment variable to a GitHub token to raise that limit.
+
+### Testing
+
+```bash
+poetry install
+make test
+```
+
 ### API Endpoints
 
 #### POST /matches/{console}
