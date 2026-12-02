@@ -720,3 +720,101 @@ def test_matches_alternate_title(monkeypatch):
     assert matches == {
         "World Soccer (World).sms": "World Soccer _ Great Soccer _ Super Futebol (World).png"
     }
+
+
+def test_console_systems():
+    assert main.console_systems("SFC") == ["Nintendo - Super Nintendo Entertainment System"]
+    assert main.console_systems("WSC") == ["Bandai - WonderSwan Color", "Bandai - WonderSwan"]
+    assert main.console_systems("EASYRPG") == []
+    assert main.console_systems("NOPE") == []
+
+
+def test_extension_system():
+    systems = main.console_systems("GPGX")
+    assert main.extension_system("Sonic The Hedgehog (USA).sms", systems) == (
+        "Sega - Master System - Mark III"
+    )
+    assert main.extension_system("Sonic The Hedgehog (USA).GG", systems) == "Sega - Game Gear"
+    assert main.extension_system("Sonic The Hedgehog (USA).bin", systems) is None
+    assert main.extension_system("Sonic The Hedgehog (USA).gb", systems) is None
+    assert main.extension_system("Sonic The Hedgehog (USA).sms", ["Sega - Game Gear"]) is None
+
+
+def multi_system_matches(monkeypatch, console, listings, roms):
+    """
+    Match roms against per-system listings, returning "system/name" for each match.
+    """
+
+    async def fake_mapping(system, image_folder):
+        return {name: f"{system}/{name}" for name in listings.get(system, [])}
+
+    monkeypatch.setattr(main, "get_game_mapping", fake_mapping)
+    matches, _ = run(main.process_game_list(console, "\n".join(roms).encode(), "boxart"))
+    return matches
+
+
+def test_matches_prefers_extension_system(monkeypatch):
+    listings = {
+        "Sega - Mega Drive - Genesis": ["Sonic The Hedgehog (USA, Europe)"],
+        "Sega - Master System - Mark III": ["Sonic The Hedgehog (USA, Europe, Brazil)"],
+        "Sega - Game Gear": ["Sonic The Hedgehog (USA, Europe, Brazil)"],
+    }
+    roms = [
+        "Sonic The Hedgehog (USA, Europe).md",
+        "Sonic The Hedgehog (USA, Europe, Brazil).sms",
+        "Sonic The Hedgehog (USA, Europe, Brazil).gg",
+        "Sonic The Hedgehog (USA).bin",
+    ]
+
+    assert multi_system_matches(monkeypatch, "GPGX", listings, roms) == {
+        "Sonic The Hedgehog (USA, Europe).md": (
+            "Sega - Mega Drive - Genesis/Sonic The Hedgehog (USA, Europe)"
+        ),
+        "Sonic The Hedgehog (USA, Europe, Brazil).sms": (
+            "Sega - Master System - Mark III/Sonic The Hedgehog (USA, Europe, Brazil)"
+        ),
+        "Sonic The Hedgehog (USA, Europe, Brazil).gg": (
+            "Sega - Game Gear/Sonic The Hedgehog (USA, Europe, Brazil)"
+        ),
+        "Sonic The Hedgehog (USA).bin": (
+            "Sega - Mega Drive - Genesis/Sonic The Hedgehog (USA, Europe)"
+        ),
+    }
+
+
+def test_matches_falls_back_to_other_systems(monkeypatch):
+    listings = {
+        "Bandai - WonderSwan Color": ["Final Fantasy (Japan)"],
+        "Bandai - WonderSwan": ["Gunpey (Japan)"],
+    }
+    roms = ["Gunpey (Japan).wsc", "Final Fantasy (Japan).ws"]
+
+    assert multi_system_matches(monkeypatch, "WSC", listings, roms) == {
+        "Gunpey (Japan).wsc": "Bandai - WonderSwan/Gunpey (Japan)",
+        "Final Fantasy (Japan).ws": "Bandai - WonderSwan Color/Final Fantasy (Japan)",
+    }
+
+
+def test_matches_extension_system_before_other_systems(monkeypatch):
+    listings = {
+        "Sega - Mega Drive - Genesis": [
+            "Shadow Dancer - The Secret of Shinobi (Europe)",
+            "Shikinjou (Japan)",
+        ],
+        "Sega - Master System - Mark III": [
+            "Shadow Dancer - The Secret of Shinobi _ Shadow Dancer (Europe, Brazil) (En)",
+        ],
+        "Sega - Game Gear": ["Shikinjou (Japan) (En)"],
+    }
+    roms = [
+        "Shadow Dancer - The Secret of Shinobi (Europe, Brazil) (En).sms",
+        "Shikinjou (Japan).gg",
+    ]
+
+    assert multi_system_matches(monkeypatch, "GPGX", listings, roms) == {
+        "Shadow Dancer - The Secret of Shinobi (Europe, Brazil) (En).sms": (
+            "Sega - Master System - Mark III/"
+            "Shadow Dancer - The Secret of Shinobi _ Shadow Dancer (Europe, Brazil) (En)"
+        ),
+        "Shikinjou (Japan).gg": "Sega - Game Gear/Shikinjou (Japan) (En)",
+    }

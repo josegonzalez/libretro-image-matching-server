@@ -104,12 +104,17 @@ Pokemon Blue (USA).gb   https://thumbnails.libretro.com/...
 
 ### Supported Consoles
 
-The server supports various retro gaming consoles and systems, including:
+The console in the url is the tag of a NextUI or MinUI rom folder, such as `SFC` for `Super Nintendo Entertainment System (SFC)`. The tags of the emulators NextUI ships, and of the emulators in the NextUI Pak Store, are supported, including:
 
-- Nintendo: GB, GBA, GBC, N64, NDS, FC (NES), SFC (SNES)
-- Sega: MD (Genesis), SMS, DC, SATURN, GG
-- Sony: PS, PSP
+- Nintendo: FC, FDS, SFC, SUPA, GB, GBC, SGB, GBA, MGBA, N64, NDS, DSP, VB, PKM
+- Sega: MD, SMS, GG, SG1000, 32X, SEGACD, GPGX, SMSU, DC, DC-DEADCAST, SS
+- Sony: PS, SWAN, PS-DEADSTATION-1, PSP, PSP-DEADSTATION-PORTABLE
+- NEC: PCE, SGFX, SGX, SUPERGRAFX
+- SNK: FBN, NEOCD, NGP, NGPC
+- Atari: A2600, A5200, A7800, A800, JAGUAR, LYNX
 - And many more...
+
+A tag whose emulator runs several systems, such as `GPGX` (Mega Drive, Master System, Game Gear, SG-1000 and Sega CD), `WSC`, `NGPC`, `A800` and `SGB`, matches against all of them. Each ROM is first matched against the system of its file extension, so `Sonic The Hedgehog (USA, Europe, Brazil).sms` gets the Master System art rather than the Game Gear art.
 
 For a complete list of supported consoles, see the `rom_mapping` dictionary in the source code.
 

@@ -49,62 +49,135 @@ IMAGE_FOLDERS = {
 }
 
 
-rom_mapping = {
+GAME_BOY = "Nintendo - Game Boy"
+GAME_BOY_COLOR = "Nintendo - Game Boy Color"
+MEGA_DRIVE = "Sega - Mega Drive - Genesis"
+MASTER_SYSTEM = "Sega - Master System - Mark III"
+GAME_GEAR = "Sega - Game Gear"
+SG_1000 = "Sega - SG-1000"
+SEGA_CD = "Sega - Mega-CD - Sega CD"
+WONDERSWAN = "Bandai - WonderSwan"
+WONDERSWAN_COLOR = "Bandai - WonderSwan Color"
+NEO_GEO_POCKET = "SNK - Neo Geo Pocket"
+NEO_GEO_POCKET_COLOR = "SNK - Neo Geo Pocket Color"
+ATARI_8_BIT = "Atari - 8-bit Family"
+ATARI_5200 = "Atari - 5200"
+
+# rom folder tags to libretro thumbnail systems. a tag whose emulator runs more
+# than one system maps to a list of systems, which are listed together.
+rom_mapping: dict[str, typing.Union[str, list[str]]] = {
     "PUAE": "Commodore - Amiga",
     "AMIGA": "Commodore - Amiga",
     "FBN": "FBNeo - Arcade Games",
     "CPC": "Amstrad - CPC",
     "ATARI": "Atari - 2600",
-    "FIFTYTWOHUNDRED": "Atari - 5200",
+    "A2600": "Atari - 2600",
+    "FIFTYTWOHUNDRED": ATARI_5200,
+    "A5200": ATARI_5200,
+    "A7800": "Atari - 7800",
+    "A800": [ATARI_8_BIT, ATARI_5200],
+    "JAGUAR": "Atari - Jaguar",
     "LYNX": "Atari - Lynx",
     "COLECO": "Coleco - ColecoVision",
     "C64": "Commodore - 64",
     "COMMODORE": "Commodore - 64",
+    "PET": "Commodore - PET",
+    "PLUS4": "Commodore - Plus-4",
+    "VIC": "Commodore - VIC-20",
+    "VIC20": "Commodore - VIC-20",
     "DOS": "DOS",
     "DOOM": "DOOM",
+    "PRBOOM": "DOOM",
     "EASYRPG": "",
-    "FDS": "Family Computer Disk System",
-    "GW": "",
-    "GB": "Nintendo - Game Boy",
+    "FDS": "Nintendo - Family Computer Disk System",
+    "GW": "Handheld Electronic Game",
+    "GB": GAME_BOY,
     "GBA": "Nintendo - Game Boy Advance",
     "MGBA": "Nintendo - Game Boy Advance",
-    "GBC": "Nintendo - Game Boy Color",
+    "GBC": GAME_BOY_COLOR,
+    "SGB": [GAME_BOY, GAME_BOY_COLOR],
     "INTELLIVISION": "Mattel - Intellivision",
+    "INTV": "Mattel - Intellivision",
     "MEGADUCK": "",
     "MSX": "Microsoft - MSX",
     "NEOCD": "SNK - Neo Geo CD",
-    "NGPC": "SNK - Neo Geo Pocket Color",
+    "NGP": NEO_GEO_POCKET,
+    "NGPC": [NEO_GEO_POCKET_COLOR, NEO_GEO_POCKET],
     "NEOGEO": "SNK - Neo Geo",
     "N64": "Nintendo - Nintendo 64",
     "NDS": "Nintendo - Nintendo DS",
+    "DSP": "Nintendo - Nintendo DS",
     "FC": "Nintendo - Nintendo Entertainment System",
-    "ODYSSEY": "Magnavox - Odyssey 2",
+    "ODYSSEY": "Magnavox - Odyssey2",
+    "O2": "Magnavox - Odyssey2",
     "OPENBOR": "",
     "P8": "",
     "PICO": "",
     "PKM": "Nintendo - Pokemon Mini",
     "QUAKE": "Quake",
     "SCUMMVM": "ScummVM",
+    "SCUMMVMSA": "ScummVM",
     "THIRTYTWOX": "Sega - 32X",
+    "32X": "Sega - 32X",
     "DC": "Sega - Dreamcast",
-    "GG": "Sega - Game Gear",
-    "MD": "Sega - Mega Drive - Genesis",
-    "SMS": "Sega - Master System - Mark III",
+    "DC-DEADCAST": "Sega - Dreamcast",
+    "GG": GAME_GEAR,
+    "MD": MEGA_DRIVE,
+    "SMSU": MEGA_DRIVE,
+    "GPGX": [MEGA_DRIVE, MASTER_SYSTEM, GAME_GEAR, SG_1000, SEGA_CD],
+    "SMS": MASTER_SYSTEM,
+    "SG1000": SG_1000,
+    "SEGACD": SEGA_CD,
     "SATURN": "Sega - Saturn",
+    "SS": "Sega - Saturn",
     "PS": "Sony - PlayStation",
+    "SWAN": "Sony - PlayStation",
+    "PS-DEADSTATION-1": "Sony - PlayStation",
     "PSP": "Sony - PlayStation Portable",
-    "SGB": "",
+    "PSP-DEADSTATION-PORTABLE": "Sony - PlayStation Portable",
     "SGFX": "NEC - PC Engine SuperGrafx",
+    "SGX": "NEC - PC Engine SuperGrafx",
+    "SUPERGRAFX": "NEC - PC Engine SuperGrafx",
     "SFC": "Nintendo - Super Nintendo Entertainment System",
     "SUPA": "Nintendo - Super Nintendo Entertainment System",
     "TIC": "TIC-80",
     "FFMPEG": "",
     "PCE": "NEC - PC Engine - TurboGrafx 16",
-    "VIC20": "Commodore - VIC-20",
     "VB": "Nintendo - Virtual Boy",
     "SUPERVISION": "Watara - Supervision",
-    "WSC": "Bandai - WonderSwan Color",
+    "WSC": [WONDERSWAN_COLOR, WONDERSWAN],
     "X68000": "Sharp - X68000",
+    "3DO": "The 3DO Company - 3DO",
+    "VECTREX": "GCE - Vectrex",
+    "WASM": "WASM-4",
+    "ARDENS": "Arduboy Inc - Arduboy",
+}
+
+# the system a file extension belongs to, used to prefer that system's
+# thumbnails when a tag maps to several systems
+EXTENSION_SYSTEMS = {
+    ".md": MEGA_DRIVE,
+    ".gen": MEGA_DRIVE,
+    ".smd": MEGA_DRIVE,
+    ".sms": MASTER_SYSTEM,
+    ".gg": GAME_GEAR,
+    ".sg": SG_1000,
+    ".chd": SEGA_CD,
+    ".cue": SEGA_CD,
+    ".iso": SEGA_CD,
+    ".ws": WONDERSWAN,
+    ".wsc": WONDERSWAN_COLOR,
+    ".ngp": NEO_GEO_POCKET,
+    ".ngc": NEO_GEO_POCKET_COLOR,
+    ".a52": ATARI_5200,
+    ".atr": ATARI_8_BIT,
+    ".atx": ATARI_8_BIT,
+    ".xex": ATARI_8_BIT,
+    ".xfd": ATARI_8_BIT,
+    ".car": ATARI_8_BIT,
+    ".cas": ATARI_8_BIT,
+    ".gb": GAME_BOY,
+    ".gbc": GAME_BOY_COLOR,
 }
 
 common_renames = {
@@ -565,37 +638,37 @@ async def get_game_mapping(system: str, image_folder: str) -> dict[str, str]:
     return {}
 
 
-async def process_game_list(
-    console: str, body: bytes, image_type: str
-) -> tuple[dict[str, str], list[str]]:
+def console_systems(console: str) -> list[str]:
     """
-    Process the game list.
+    Get the thumbnail systems for a rom folder tag.
     """
-    games = [game.strip() for game in body.decode("utf-8").split("\n") if game.strip()]
-    games = [
-        game
-        for game in games
-        if not game.startswith(".")
-        and game not in IGNORED_FILES
-        and not game.endswith(IGNORED_SUFFIXES)
-    ]
+    systems = rom_mapping.get(console) or []
+    if isinstance(systems, str):
+        systems = [systems]
 
-    mapped_console = rom_mapping.get(console, None)
-    if not mapped_console:
-        logger.warning("no mapped console found", extra={"console": console})
-        return {}, []
+    return [system for system in systems if system]
 
-    image_folder = IMAGE_FOLDERS.get(image_type, None)
-    if not image_folder:
-        logger.warning("no image folder found", extra={"image_type": image_type})
-        return {}, []
 
-    game_mapping = await get_game_mapping(mapped_console, image_folder)
-    if len(game_mapping) == 0:
-        logger.warning("no games found", extra={"console": console})
-        return {}, []
+def extension_system(game_name: str, systems: list[str]) -> typing.Optional[str]:
+    """
+    Get the system of a rom's file extension when a tag maps to several systems.
+    """
+    if len(systems) < 2:
+        return None
 
-    matches = {}
+    match = re.search(r"\.\w+$", game_name)
+    system = EXTENSION_SYSTEMS.get(match.group(0).lower()) if match else None
+    return system if system in systems else None
+
+
+def match_games(games: list[str], names: typing.Iterable[str]) -> dict[str, str]:
+    """
+    Match rom filenames to thumbnail names.
+
+    Returns a mapping of rom filename to the matched thumbnail name.
+    """
+    matches: dict[str, str] = {}
+    thumbnails = dict.fromkeys(names)
 
     fuzzers = [
         fuzz.ratio,
@@ -605,7 +678,7 @@ async def process_game_list(
 
     titles: dict[str, list[str]] = {}
     title_keys: dict[str, list[str]] = {}
-    for name in game_mapping:
+    for name in thumbnails:
         title = match_title(name)
         titles.setdefault(title, []).append(name)
         title_keys.setdefault(title_key(title), []).append(name)
@@ -618,9 +691,9 @@ async def process_game_list(
         name = thumbnail_name(game)
         short_name = short_thumbnail_name(game)
         key = title_key(rom_title(game))
-        if name in game_mapping:
+        if name in thumbnails:
             match = name
-        elif short_name in game_mapping:
+        elif short_name in thumbnails:
             match = short_name
         elif key in title_keys:
             match = best_variant(game, title_keys[key])
@@ -628,10 +701,9 @@ async def process_game_list(
             unmatched_games.append(game)
             continue
 
-        matches[game] = game_mapping[match]
+        matches[game] = match
         claimed_titles.add(match_title(match))
 
-    all_games = games.copy()
     games = unmatched_games
 
     # titles with different numbers are different games in a series, so only
@@ -703,6 +775,66 @@ async def process_game_list(
             )
             continue
 
-        matches[game] = game_mapping[best_variant(game, titles[best_match[0]])]
+        matches[game] = best_variant(game, titles[best_match[0]])
 
-    return matches, all_games
+    return matches
+
+
+async def process_game_list(
+    console: str, body: bytes, image_type: str
+) -> tuple[dict[str, str], list[str]]:
+    """
+    Process the game list.
+    """
+    games = [game.strip() for game in body.decode("utf-8").split("\n") if game.strip()]
+    games = [
+        game
+        for game in games
+        if not game.startswith(".")
+        and game not in IGNORED_FILES
+        and not game.endswith(IGNORED_SUFFIXES)
+    ]
+
+    systems = console_systems(console)
+    if not systems:
+        logger.warning("no mapped console found", extra={"console": console})
+        return {}, []
+
+    image_folder = IMAGE_FOLDERS.get(image_type, None)
+    if not image_folder:
+        logger.warning("no image folder found", extra={"image_type": image_type})
+        return {}, []
+
+    # list every system of the tag. a name listed by several systems uses the
+    # image of the first system.
+    system_mappings = {
+        system: await get_game_mapping(system, image_folder) for system in systems
+    }
+    game_mapping: dict[str, str] = {}
+    for system_mapping in system_mappings.values():
+        for name, url in system_mapping.items():
+            game_mapping.setdefault(name, url)
+
+    if len(game_mapping) == 0:
+        logger.warning("no games found", extra={"console": console})
+        return {}, []
+
+    # when a tag maps to several systems, roms are first matched against the
+    # system of their file extension, then against every system
+    matches = {}
+    by_system: dict[str, list[str]] = {}
+    for game in games:
+        system = extension_system(game, systems)
+        if system:
+            by_system.setdefault(system, []).append(game)
+
+    for system, system_games in by_system.items():
+        system_mapping = system_mappings[system]
+        for game, name in match_games(system_games, system_mapping).items():
+            matches[game] = system_mapping[name]
+
+    unmatched_games = [game for game in games if game not in matches]
+    for game, name in match_games(unmatched_games, game_mapping).items():
+        matches[game] = game_mapping[name]
+
+    return matches, games
