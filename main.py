@@ -207,6 +207,20 @@ ALTERNATE_TITLE_SEPARATOR = re.compile(r"\s+[_~/]\s+")
 # they are contained in too many other titles
 MIN_FUZZY_TITLE_LENGTH = 4
 
+# the FinalBurn Neo dat, which maps the short names of arcade rom sets such as
+# "sf2.zip" to the full titles thumbnails are named after
+FBNEO_DAT_URL = (
+    "https://raw.githubusercontent.com/libretro/libretro-database/master/"
+    "metadat/fbneo-split/FBNeo%20-%20Arcade%20Games.dat"
+)
+
+# tags whose roms are arcade rom sets named by their short name
+DAT_CONSOLES = {"FBN"}
+
+DAT_GAME = re.compile(r"^game \($(.*?)^\)", re.MULTILINE | re.DOTALL)
+DAT_GAME_NAME = re.compile(r'^\s*name "((?:[^"\\]|\\.)*)"', re.MULTILINE)
+DAT_ROM_NAME = re.compile(r"^\s*rom \( name (\S+)\.zip ", re.MULTILINE)
+
 # files a rom folder can contain that are not roms
 IGNORED_FILES = {"map.txt", "neogeo.zip"}
 IGNORED_SUFFIXES = (".disabled",)
@@ -592,6 +606,59 @@ def list_github(system: str, image_folder: str) -> dict[str, str]:
     return game_mapping
 
 
+def parse_dat(text: str) -> dict[str, str]:
+    """
+    Parse a clrmamepro dat into a mapping of rom set short name to game title.
+    """
+    titles = {}
+    for game in DAT_GAME.findall(text):
+        name = DAT_GAME_NAME.search(game)
+        rom = DAT_ROM_NAME.search(game)
+        if name and rom:
+            titles[rom.group(1)] = name.group(1).replace('\\"', '"')
+
+    return titles
+
+
+@cache(expire=CACHE_EXPIRE_SECONDS)
+def list_fbneo_dat() -> dict[str, str]:
+    """
+    Get the FinalBurn Neo rom set short names and their game titles.
+    """
+    logger.info("fetching dat", extra={"url": FBNEO_DAT_URL})
+    response = requests.get(FBNEO_DAT_URL, timeout=REQUEST_TIMEOUT_SECONDS)
+    if response.status_code != 200:
+        raise ThumbnailSourceError(
+            f"{FBNEO_DAT_URL} returned status code {response.status_code}"
+        )
+
+    titles = parse_dat(response.text)
+    if not titles:
+        raise ThumbnailSourceError(f"{FBNEO_DAT_URL} did not list any games")
+
+    return titles
+
+
+async def get_dat_titles() -> dict[str, str]:
+    """
+    Get the FinalBurn Neo dat titles, or an empty mapping when it is unavailable.
+    """
+    try:
+        return dict(await list_fbneo_dat())
+    except (ThumbnailSourceError, requests.RequestException) as e:
+        logger.warning("dat unavailable", extra={"error": str(e)})
+
+    return {}
+
+
+def is_short_name(game_name: str) -> bool:
+    """
+    Check whether a rom filename is an arcade short name such as "sf2.zip".
+    """
+    stem = strip_extension(game_name)
+    return " " not in stem and "(" not in stem
+
+
 async def list_libretro_layout(
     host: str, system: str, image_folder: str
 ) -> typing.Optional[dict[str, str]]:
@@ -661,11 +728,14 @@ def extension_system(game_name: str, systems: list[str]) -> typing.Optional[str]
     return system if system in systems else None
 
 
-def match_games(games: list[str], names: typing.Iterable[str]) -> dict[str, str]:
+def match_games(
+    games: list[str], names: typing.Iterable[str], fuzzy: bool = True
+) -> dict[str, str]:
     """
     Match rom filenames to thumbnail names.
 
-    Returns a mapping of rom filename to the matched thumbnail name.
+    Returns a mapping of rom filename to the matched thumbnail name. Fuzzy
+    matching is skipped when fuzzy is False.
     """
     matches: dict[str, str] = {}
     thumbnails = dict.fromkeys(names)
@@ -703,6 +773,9 @@ def match_games(games: list[str], names: typing.Iterable[str]) -> dict[str, str]
 
         matches[game] = match
         claimed_titles.add(match_title(match))
+
+    if not fuzzy:
+        return matches
 
     games = unmatched_games
 
@@ -780,6 +853,42 @@ def match_games(games: list[str], names: typing.Iterable[str]) -> dict[str, str]
     return matches
 
 
+async def match_dat_games(
+    games: list[str], game_mapping: dict[str, str]
+) -> tuple[dict[str, str], list[str]]:
+    """
+    Match arcade short names through the titles in the FinalBurn Neo dat.
+
+    Short names are only matched exactly through their dat title, as fuzzy
+    matching a short name picks unrelated games. Returns the matches and the
+    roms that are not short names, which are matched as usual.
+    """
+    dat_titles = await get_dat_titles()
+    titles: dict[str, str] = {}
+    remaining = []
+    for game in games:
+        if not is_short_name(game):
+            remaining.append(game)
+        elif strip_extension(game) in dat_titles:
+            titles[game] = dat_titles[strip_extension(game)]
+        else:
+            logger.warning("short name not in dat", extra={"game": game})
+
+    # thumbnails of titles with a colon use either an underscore or a dash
+    matches: dict[str, str] = {}
+    for colon in (": ", " - "):
+        aliases: dict[str, list[str]] = {}
+        for game, title in titles.items():
+            if game not in matches:
+                aliases.setdefault(f"{title.replace(': ', colon)}.zip", []).append(game)
+
+        for alias, name in match_games(list(aliases), game_mapping, fuzzy=False).items():
+            for game in aliases[alias]:
+                matches[game] = game_mapping[name]
+
+    return matches, remaining
+
+
 async def process_game_list(
     console: str, body: bytes, image_type: str
 ) -> tuple[dict[str, str], list[str]]:
@@ -819,11 +928,15 @@ async def process_game_list(
         logger.warning("no games found", extra={"console": console})
         return {}, []
 
+    matches = {}
+    remaining = games
+    if console in DAT_CONSOLES:
+        matches, remaining = await match_dat_games(games, game_mapping)
+
     # when a tag maps to several systems, roms are first matched against the
     # system of their file extension, then against every system
-    matches = {}
     by_system: dict[str, list[str]] = {}
-    for game in games:
+    for game in remaining:
         system = extension_system(game, systems)
         if system:
             by_system.setdefault(system, []).append(game)
@@ -833,7 +946,7 @@ async def process_game_list(
         for game, name in match_games(system_games, system_mapping).items():
             matches[game] = system_mapping[name]
 
-    unmatched_games = [game for game in games if game not in matches]
+    unmatched_games = [game for game in remaining if game not in matches]
     for game, name in match_games(unmatched_games, game_mapping).items():
         matches[game] = game_mapping[name]
 
